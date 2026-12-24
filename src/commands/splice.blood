@@ -1,0 +1,30 @@
+namespace husk
+
+@derive(std.Json)
+priv struct LineEdit { start: u64, end: u64, text: str }
+
+priv fn edit_lines(t: Tool, edits: Vec<LineEdit>, mut overlay: Overlay) -> str needs { std.sys.Fs } fails { Error, std.sys.IoError, std.Malformed } {
+    let lines = records(std.sys.Fs.read_text(t.source)?)
+    let cursor: u64 = 0
+    let result = ""
+    if edits.is_empty() { fail Error { message: "empty edit list" } }
+    for edit in edits {
+        if edit.start <= cursor || edit.end < edit.start || edit.end > lines.len() {
+            fail Error { message: "expected ordered, non-overlapping ranges within the file" }
+        }
+        for i in cursor..edit.start - 1 { result.push(lines[i]) }
+        result.push(edit.text)
+        let last = lines[edit.end - 1]
+        if !edit.text.is_empty() && !edit.text.ends_with("\n") && last.ends_with("\n") {
+            result.push(if last.ends_with("\r\n") { "\r\n" } else { "\n" })
+        }
+        cursor = edit.end
+    }
+    for i in cursor..lines.len() { result.push(lines[i]) }
+    store_text(t, result, mut overlay)?
+}
+
+priv fn do_splice(t: Tool, mut overlay: Overlay) -> str needs { std.sys.Fs } fails { Error, std.sys.IoError, std.Malformed } {
+    let (start, end) = line_range(t.args[1])?
+    edit_lines(t, [LineEdit { start, end, text: t.args[2].clone() }], mut overlay)?
+}

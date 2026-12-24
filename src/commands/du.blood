@@ -1,0 +1,9 @@
+namespace husk
+
+priv fn do_du(t: Tool, mut overlay: Overlay) -> str needs { std.sys.Fs } fails { std.sys.IoError } {
+    let bytes: u64 = 0
+    for entry in walk(t, overlay)? {
+        if entry.kind == "file" { bytes += entry.size }
+    }
+    "$bytes\n"
+}

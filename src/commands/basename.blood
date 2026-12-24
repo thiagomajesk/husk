@@ -1,0 +1,5 @@
+namespace husk
+
+priv fn do_basename(t: Tool, mut _overlay: Overlay) -> str {
+    "${leaf(relative(t.source))}\n"
+}

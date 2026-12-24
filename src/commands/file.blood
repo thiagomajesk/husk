@@ -1,0 +1,18 @@
+namespace husk
+
+@derive(std.Json)
+priv struct FileFormat { kind: str, encoding: str }
+
+priv fn do_file(t: Tool, mut _overlay: Overlay) -> str needs { std.sys.Fs } fails { std.sys.IoError } {
+    let data = std.sys.Fs.read(t.source)?
+    let text: Option<str> = try std.text.from_utf8(data)
+    let kind = if std.bytes.starts_with(data, b"\x89PNG\r\n\x1a\n") { "png" }
+        else if std.bytes.starts_with(data, b"\xff\xd8\xff") { "jpeg" }
+        else if std.bytes.starts_with(data, b"%PDF-") { "pdf" }
+        else if std.bytes.starts_with(data, b"PK\x03\x04") { "zip" }
+        else if std.bytes.starts_with(data, b"\x1f\x8b") { "gzip" }
+        else if std.bytes.starts_with(data, b"\x7fELF") { "elf" }
+        else if text.is_some() && !data.contains(0) { "text" } else { "binary" }
+    let format = FileFormat { kind: kind.clone(), encoding: if kind == "text" { "utf-8" } else { "binary" } }
+    "${std.json.encode(format)}\n"
+}

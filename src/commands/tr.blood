@@ -1,0 +1,39 @@
+namespace husk
+
+priv fn expand_chars(spec: str) -> Vec<u8> fails { Error } {
+    let chars: Vec<u8> = []
+    let i: u64 = 0
+    while i < spec.len() {
+        let lo = spec.byte(i)
+        let range = i + 2 < spec.len() && spec.byte(i + 1) == '-'
+        let hi = if range { spec.byte(i + 2) } else { lo }
+        if hi > 127 || lo > hi || chars.len() > 256 { fail Error { message: "expected ascending ASCII ranges" } }
+        for j in lo.to_u64()..=hi.to_u64() { chars.push(j.to_u8()) }
+        i += if range { 3 } else { 1 }
+    }
+    chars
+}
+
+priv fn do_tr(t: Tool, mut _overlay: Overlay) -> str needs { std.sys.Fs, std.sys.Stdio } fails { Error, std.sys.IoError, std.Malformed } {
+    let source = expand_chars(t.args[0])?
+    let dest = expand_chars(t.args[1])?
+    if source.len() != dest.len() { fail Error { message: "character sets must be equal in length" } }
+    let buf = std.bytes.Bytes.new()
+    if t.source.is_empty() {
+        while std.sys.Stdio.read_in(mut buf)? > 0 {
+            if buf.len() > 8388608 { fail Error { message: "stdin exceeds 8 MiB" } }
+        }
+    } else { buf.push_bytes(std.sys.Fs.read(t.source)?) }
+    let out = std.bytes.Bytes.new()
+    for b in buf.view_of() {
+        let v = b
+        for i in 0..source.len() {
+            if source[i] == b {
+                v = dest[i]
+                break
+            }
+        }
+        out.push_byte(v)
+    }
+    out.to_str()?
+}

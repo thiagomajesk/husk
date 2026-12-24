@@ -1,0 +1,17 @@
+namespace husk
+
+priv fn check_move(policy: Policy, src: str, dst: str) fails { Error } {
+    if mounted(policy, relative(src)) && !mounted(policy, relative(dst)) {
+        fail Error { message: "cannot move a host file into temporary memory" }
+    }
+}
+
+priv fn mv(src: str, dst: str, mut overlay: Overlay) needs { std.sys.Fs } fails { Error, std.sys.IoError } {
+    if std.sys.Fs.stat(src)?.kind != .File { fail Error { message: "mv requires a file" } }
+    std.sys.Fs.rename(src, dst)?
+    let _ = overlay.sizes.remove(relative(src))
+    let _ = overlay.sizes.remove(relative(dst))
+    if mounted(overlay.policy, relative(src)) {
+        overlay.changes.push(.Rename(relative(src), relative(dst)))
+    } else { record_write(mut overlay, dst)? }
+}

@@ -1,0 +1,13 @@
+namespace husk
+
+priv fn do_touch(t: Tool, mut overlay: Overlay) -> str needs { std.sys.Fs } fails { Error, std.sys.IoError } {
+    let p = t.destination
+    if std.sys.Fs.exists(p)? {
+        if std.sys.Fs.stat(p)?.kind != .File { fail Error { message: "touch expects a file" } }
+        if mounted(overlay.policy, relative(p)) { overlay.changes.push(.Touch(relative(p))) }
+    } else {
+        std.sys.Fs.write(p, [])?
+        record_write(mut overlay, p)?
+    }
+    ""
+}

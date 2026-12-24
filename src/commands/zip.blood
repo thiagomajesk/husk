@@ -1,0 +1,13 @@
+namespace husk
+
+priv fn do_zip(t: Tool, mut overlay: Overlay) -> str needs { std.sys.Fs } fails { Error, std.sys.IoError } {
+    let archive = zip.Archive.new()
+    for entry in packed_entries(t, overlay)? {
+        let name = archive_name(t, entry.name)
+        let directory = entry.kind == "dir"
+        let data: Vec<u8> = if directory { [] } else { std.sys.Fs.read("/work/${entry.name}")? }
+        let result = try archive.put(if directory { "$name/" } else { name.clone() }, data, .Deflated)
+        if result.is_err() { fail Error { message: "cannot archive $name" } }
+    }
+    save_bytes(t, zip.Archive.to_bytes(archive), mut overlay)?
+}

@@ -1,0 +1,59 @@
+namespace husk
+
+priv fn hunk_range(token: str, prefix: str) -> (u64, u64) fails { Error } {
+    if !token.starts_with(prefix) { fail Error { message: "invalid hunk range" } }
+    let parts = token[1..].clone().split(",")
+    if parts.len() > 2 { fail Error { message: "invalid hunk range" } }
+    let line = number(parts[0])?
+    let count = number(parts.get_cloned(1) ?? "1")?
+    if count == 0 { return (line, count) }
+    if line == 0 { fail Error { message: "invalid hunk line" } }
+    (line - 1, count)
+}
+
+priv fn do_patch(t: Tool, mut overlay: Overlay) -> str needs { std.sys.Fs } fails { Error, std.sys.IoError, std.Malformed } {
+    let diff = records(std.sys.Fs.read_text(t.source)?)
+    let old = records(std.sys.Fs.read_text(t.destination)?)
+    if diff.len() < 3 || !diff[0].starts_with("--- ") || !diff[1].starts_with("+++ ") { fail Error { message: "expected unified diff" } }
+    let out = ""
+    let at: u64 = 0
+    let produced: u64 = 0
+    let i: u64 = 2
+    while i < diff.len() {
+        let header = std.text.split_whitespace(diff[i])
+        if header.len() < 4 || header[0] != "@@" || header[3] != "@@" { fail Error { message: "invalid patch header" } }
+        let (start, removed) = hunk_range(header[1], "-")?
+        let (dest, added) = hunk_range(header[2], "+")?
+        if start < at || start > old.len() { fail Error { message: "patch outside target" } }
+        while at < start {
+            out.push(old[at])
+            produced += 1
+            at += 1
+        }
+        if produced != dest { fail Error { message: "invalid patch offset" } }
+        i += 1
+        while i < diff.len() && !diff[i].starts_with("@@ ") {
+            let line = diff[i]
+            let op = line.byte(0)
+            if op != ' ' && op != '-' && op != '+' { fail Error { message: "invalid patch line" } }
+            let end = line.len()
+            i += 1
+            if i < diff.len() && diff[i].starts_with("\\ No newline at end of file") {
+                if line.ends_with("\n") { end -= 1 }
+                i += 1
+            }
+            let payload = line[1..end]
+            if op != '+' {
+                if at >= old.len() || old[at] != payload { fail Error { message: "patch context mismatch" } }
+                at += 1
+            }
+            if op != '-' {
+                out.push(payload)
+                produced += 1
+            }
+        }
+        if at - start != removed || produced - dest != added { fail Error { message: "incorrect hunk length" } }
+    }
+    for j in at..old.len() { out.push(old[j]) }
+    store_text(t, out, mut overlay)?
+}

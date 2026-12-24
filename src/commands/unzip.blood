@@ -1,0 +1,18 @@
+namespace husk
+
+priv fn do_unzip(t: Tool, mut overlay: Overlay) -> str needs { std.sys.Fs } fails { Error, std.sys.IoError } {
+    let data = std.sys.Fs.read(t.source)?
+    let opts = zip.Options { max_entries: 4096, max_entry_bytes: 8388608, max_inflated_bytes: 33554432 }
+    let decoded: Option<zip.Archive> = try zip.Archive.from_bytes_with(data, opts)
+    let .Some(archive) = decoded else { fail Error { message: "invalid or oversized ZIP" } }
+    let tree = begin_tree(t, mut overlay)?
+    let entries = archive.entries()
+    for i in 0..entries.len {
+        let entry = entries[i]
+        if (entry.external_attrs >> 16) & 0xf000 == 0xa000 { fail Error { message: "ZIP links are unsupported" } }
+        let value: Option<Vec<u8>> = try archive.bytes_at(i, opts)
+        let .Some(bytes) = value else { fail Error { message: "corrupt ZIP entry" } }
+        emit_entry(mut tree, entry.path, entry.path.ends_with("/"), bytes, mut overlay)?
+    }
+    ""
+}

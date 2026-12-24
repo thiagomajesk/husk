@@ -1,0 +1,72 @@
+namespace husk
+
+@derive(std.Json)
+priv struct Effects {
+    read: Vec<str> = [],
+    write: Vec<str> = [],
+    delete: Vec<str> = [],
+    env: Vec<str> = [],
+    sys: Vec<str> = [],
+}
+
+@derive(std.Json)
+priv struct Explanation { effects: Effects, network: bool = false, process: bool = false }
+
+priv struct Policy {
+    root: str = ".",
+    grants: Effects = Effects {},
+    protected: Option<std.sys.FileId> = .None,
+}
+
+priv fn capability(key: str) -> str fails { Error } {
+    if key.is_empty() || key.contains("=") || key.contains("\0") { fail Error { message: "invalid permission name" } }
+    key.clone()
+}
+
+priv fn grant(s: str) -> str fails { Error } {
+    if s == "." || s == "./" { return "." }
+    let name = if s.starts_with("./") { s[2..].clone() } else { s.clone() }
+    let clean = if name.ends_with("/") { name[0..(name.len() - 1)].clone() } else { name.clone() }
+    relative(local(clean)?)
+}
+
+priv fn covers(paths: Vec<str>, name: str) -> bool {
+    for p in paths {
+        if p == "." || p == name || name.starts_with("$p/") { return true }
+    }
+    false
+}
+
+priv fn mounted(c: Policy, name: str) -> bool {
+    covers(c.grants.read, name) || covers(c.grants.write, name) || covers(c.grants.delete, name)
+}
+
+priv fn authorize(c: Policy, effects: Effects) fails { Error } {
+    for key in effects.env {
+        if !c.grants.env.contains(key) { fail Error { message: "environment access denied: $key" } }
+    }
+    for key in effects.sys {
+        if !c.grants.sys.contains(key) { fail Error { message: "system access denied: $key" } }
+    }
+    for p in effects.read {
+        if mounted(c, p) && !covers(c.grants.read, p) { fail Error { message: "read denied: $p" } }
+    }
+    for p in effects.write {
+        if c.protected.is_some() && c.root == "." && p == "husk.json" { fail Error { message: "cannot modify active husk.json" } }
+        if mounted(c, p) && !covers(c.grants.write, p) { fail Error { message: "write denied: $p" } }
+    }
+    for p in effects.delete {
+        if c.protected.is_some() && c.root == "." && p == "husk.json" { fail Error { message: "cannot modify active husk.json" } }
+        if mounted(c, p) && !covers(c.grants.delete, p) { fail Error { message: "delete denied: $p" } }
+    }
+}
+
+test "mount boundaries" {
+    let c = Policy { grants: Effects { read: ["src"] } }
+    assert mounted(c, "src/file")
+    assert !mounted(c, "src2")
+    let e = infer(command(["mv", "src/file", "dest"])?)
+    assert e.delete[0] == "src/file"
+    let denied = try authorize(c, e)
+    assert denied.is_err()
+}

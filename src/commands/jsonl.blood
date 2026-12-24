@@ -1,0 +1,17 @@
+namespace husk
+
+priv fn do_jsonl(t: Tool, mut _overlay: Overlay) -> str needs { std.sys.Fs } fails { Error, std.sys.IoError, std.Malformed } {
+    let rows: Vec<str> = []
+    let index: u64 = 0
+    let line: u64 = 0
+    for raw in text_lines(t)? {
+        line += 1
+        if raw.trim().is_empty() { continue }
+        let value: Option<std.json.Value> = try std.json.Value.parse(raw)
+        let .Some(doc) = value else { fail Error { message: "invalid JSON on line $line" } }
+        if page(t, index) { rows.push(std.json.encode(doc)) }
+        index += 1
+    }
+    let body = std.text.join(rows, ",")
+    "[$body]\n"
+}

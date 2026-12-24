@@ -1,0 +1,10 @@
+namespace husk
+
+priv fn do_format(t: Tool, mut overlay: Overlay) -> str needs { std.sys.Fs } fails { Error, std.sys.IoError, std.Malformed } {
+    let text = std.sys.Fs.read_text(t.source)?
+    let formatted: Option<str> = if t.source.ends_with(".toml") { try toml.format(text) }
+        else { try std.json.format_pretty(text) }
+    let .Some(result) = formatted else { fail Error { message: "expected JSON or TOML" } }
+    let out = if result.ends_with("\n") { result.clone() } else { "$result\n" }
+    store_text(t, out, mut overlay)?
+}

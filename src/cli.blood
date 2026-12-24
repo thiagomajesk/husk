@@ -1,0 +1,131 @@
+namespace husk
+
+priv const HELP: str = """
+husk [options] COMMAND [arguments] [flags]
+
+Filesystem     pwd ls stat exists tree find touch mkdir cp mv rm du realpath basename dirname glob manifest
+Reading        cat head tail read grep wc diff file strings
+Editing        write append replace patch insert truncate format splice edit
+Text           echo sort uniq cut split join tr nl
+Data           json yaml toml csv xml jsonl convert
+Archives       hash base64 hex zip unzip tar gzip
+System         uname env date sleep which df
+Agent          snapshot changes capabilities batch
+
+Use - as a file input for pipeable commands (see capabilities).
+Each call starts in memory. Place these options before the command.
+  --allow-read=PATH  --allow-write=PATH  --allow-delete=PATH
+  --allow-env=NAME   --allow-sys=COMMAND  --root DIR
+  -P | -P=NAME | --permission-set=NAME   Load grants from husk.json
+  HUSK_PERMISSION_SET selects a fixed policy for repeated calls
+  --in NAME FILE   --out NAME FILE       Import or export a file
+  --check | --explain | --dry-run        Validate, describe or preview
+  --json           --max-bytes N         Choose output format or cap stdout
+
+Command flags include --limit N, --offset N, --depth N, --hidden,
+--exclude GLOB, --ignore-case, --line-numbers and --context N.
+See docs/commands/ for usage and supported flags by command.
+"""
+
+priv struct Binding { path: str, host: str }
+
+priv fn run(args: Vec<str>, inherited: Option<str>) -> str needs { Volume, std.sys.Env, std.sys.Clock, std.sys.Fs, std.sys.Stdio, std.os.Libc } fails { Error, std.os.Errno, std.sys.IoError, std.Malformed } {
+    let imports: Vec<Binding> = []
+    let policy = Policy {}
+    let rooted = false
+    let json = false
+    let max_bytes = std.u64.MAX
+    let selected = inherited.clone()
+    let explain = false
+    let check_only = false
+    let dry_run = false
+    let export: Option<Binding> = .None
+    if args.is_empty() { return HELP }
+    let i: u64 = 0
+    while i < args.len() {
+        let flag = args[i]
+        if flag == "-h" || flag == "--help" { return HELP }
+        if flag == "-P" || flag == "--permission-set" || flag.starts_with("-P=") || flag.starts_with("--permission-set=") {
+            let name = if flag.starts_with("-P=") { flag[3..].clone() }
+                else if flag.starts_with("--permission-set=") { flag["--permission-set=".len()..].clone() }
+                else { "default" }
+            if selected.is_some() { fail Error { message: "permission set already selected" } }
+            selected = .Some(name)
+            i += 1
+        } else if flag == "--root" && !rooted && i + 1 < args.len() {
+            policy.root = args[i + 1].clone()
+            rooted = true
+            i += 2
+        } else if flag == "--json" {
+            json = true
+            i += 1
+        } else if flag.starts_with("--max-bytes=") {
+            max_bytes = number(flag["--max-bytes=".len()..])?
+            i += 1
+        } else if flag == "--max-bytes" && i + 1 < args.len() {
+            max_bytes = number(args[i + 1])?
+            i += 2
+        } else if flag.starts_with("--allow-env=") {
+            policy.grants.env.push(capability(flag["--allow-env=".len()..].clone())?)
+            i += 1
+        } else if flag.starts_with("--allow-sys=") {
+            policy.grants.sys.push(capability(flag["--allow-sys=".len()..].clone())?)
+            i += 1
+        } else if flag.starts_with("--allow-read=") {
+            policy.grants.read.push(grant(flag["--allow-read=".len()..])?)
+            i += 1
+        } else if flag.starts_with("--allow-write=") {
+            policy.grants.write.push(grant(flag["--allow-write=".len()..])?)
+            i += 1
+        } else if flag.starts_with("--allow-delete=") {
+            policy.grants.delete.push(grant(flag["--allow-delete=".len()..])?)
+            i += 1
+        } else if (flag == "--check" || flag == "--dry-run" || flag == "--explain") && !check_only && !dry_run && !explain {
+            explain = flag == "--explain"
+            check_only = flag == "--check"
+            dry_run = flag == "--dry-run"
+            i += 1
+        } else if flag == "--in" && i + 2 < args.len() {
+            let path = local(args[i + 1])?
+            imports.push(Binding { path, host: args[i + 2].clone() })
+            i += 3
+        } else if flag == "--out" && i + 2 < args.len() && export.is_none() {
+            export = .Some(Binding { path: local(args[i + 1])?, host: args[i + 2].clone() })
+            i += 3
+        } else if flag.starts_with("-") { fail Error { message: "invalid option: $flag" } } else { break }
+    }
+    let words = args.slice(i, args.len())
+    let op = command(words)?
+    let effects = infer(op)
+    if explain && words[0] != "batch" { return bounded("${std.json.encode(Explanation { effects })}\n", max_bytes)? }
+    if selected is .Some(name) {
+        if name.is_empty() { fail Error { message: "empty permission set name" } }
+        if !policy.grants.sys.is_empty() || !policy.grants.env.is_empty() || !policy.grants.read.is_empty() || !policy.grants.write.is_empty() || !policy.grants.delete.is_empty() || !imports.is_empty() || export.is_some() {
+            fail Error { message: "permission sets cannot be combined with explicit grants, imports or exports" }
+        }
+        if inherited.is_some() && rooted { fail Error { message: "HUSK_PERMISSION_SET fixes the workspace to the current directory" } }
+        let bytes = std.sys.Fs.read_regular_bounded_nofollow("husk.json", 1048576)?
+        policy.grants = profile(bytes.view_of(), name)?
+        policy.protected = std.sys.Fs.lstat("husk.json")?.file_id()
+        if policy.protected.is_none() { fail Error { message: "cannot identify husk.json" } }
+    }
+    authorize(policy, effects)?
+    if op is .Move(a, b) { check_move(policy, a, b)? }
+    if op is .ToolCmd(t) {
+        if !effects.sys.is_empty() || !effects.env.is_empty() || t.name == "sleep" {
+            if !imports.is_empty() || export.is_some() { fail Error { message: "system commands take no file bindings" } }
+            if check_only { return "" }
+            let text = system_command(t, policy.root, dry_run)?
+            return bounded(if json { "${std.json.encode(text)}\n" } else { "$text\n" }, max_bytes)?
+        }
+    }
+    let steps: Vec<Step> = []
+    if op is .ToolCmd(t) {
+        if t.name == "batch" {
+            steps = plan_batch(load_plan(t, policy, imports)?, policy, explain, mut effects)?
+            if explain { return bounded("${std.json.encode(Explanation { effects })}\n", max_bytes)? }
+        }
+    }
+    let call = Invocation { steps, json, max_bytes, name: words[0].clone(), imports, export, check_only, dry_run }
+    sandbox(op, call, move policy, move effects)?
+}

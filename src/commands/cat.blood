@@ -1,0 +1,5 @@
+namespace husk
+
+priv fn cat(path: str) -> str needs { std.sys.Fs } fails { std.sys.IoError, std.Malformed } {
+    std.sys.Fs.read_text(path)?
+}

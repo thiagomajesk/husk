@@ -1,0 +1,10 @@
+namespace husk
+
+priv fn do_truncate(t: Tool, mut overlay: Overlay) -> str needs { std.sys.Fs } fails { Error, std.sys.IoError } {
+    let length = number(t.args[1])?
+    if length > 8388608 { fail Error { message: "maximum size is 8 MiB" } }
+    let buf = std.bytes.Bytes.new()
+    buf.push_bytes(std.sys.Fs.read(t.source)?)
+    buf.resize(length, 0)
+    save_bytes(t, buf.view_of(), mut overlay)?
+}

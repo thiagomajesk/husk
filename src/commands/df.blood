@@ -1,0 +1,13 @@
+namespace husk
+
+priv extern service Volume {
+    fn available(path: std.ffi.CStr, mut bytes: u64) -> i32 = "husk_space"
+}
+
+priv fn disk_available(root: str) -> str needs { Volume } fails { Error, std.Malformed } {
+    provide { std.mem.Arena } {
+        let bytes: u64 = 0
+        if Volume.available(std.ffi.CStr.from_str(root)?, mut bytes) == 0 { fail Error { message: "cannot query volume" } }
+        "$bytes"
+    }
+}

@@ -1,0 +1,95 @@
+namespace husk
+
+// Only load bytes for files actually used as inputs. Directory listings
+// carry metadata, even for files too large to import.
+priv struct Seed {
+    dirs: Vec<str> = [],
+    files: Map<str, Vec<u8>> = Map.new(),
+    sizes: Map<str, u64> = Map.new(),
+}
+
+priv fn remember(mut seed: Seed, name: str, info: std.sys.Stat) {
+    if info.kind == .Dir { seed.dirs.push(name.clone()) }
+    if info.kind == .File { seed.sizes.insert(name.clone(), info.len) }
+}
+
+priv fn snapshot(c: Policy, paths: Effects, contents: Vec<str>) -> Seed needs { std.os.Libc } fails { Error, std.os.Errno } {
+    let seed = Seed {}
+    let loaded: u64 = 0
+    let seen: Set<str> = Set.new()
+    let names = paths.read.clone()
+    // Expose readable mounts in a listing of their virtual parent.
+    for mount in c.grants.read {
+        if paths.read.contains(parent_name(mount)) { names.push(mount.clone()) }
+    }
+    for name in paths.write { names.push(name.clone()) }
+    for name in paths.delete { names.push(name.clone()) }
+    for name in names {
+        if !mounted(c, name) || !seen.insert(name.clone()) { continue }
+        let parent = parent_name(name)
+        if parent != "." {
+            if host_stat(c.root, parent)? is .Some(meta) {
+                if meta.kind != .Dir { fail Error { message: "invalid host parent: $parent" } }
+                seed.dirs.push(parent.clone())
+            }
+        }
+        let .Some(info) = host_stat(c.root, name)? else { continue }
+        if info.kind != .File && info.kind != .Dir { fail Error { message: "links and special files denied: $name" } }
+        if c.protected is .Some(id) {
+            if paths.write.contains(name) || paths.delete.contains(name) {
+                let .Some(target) = info.file_id() else { fail Error { message: "cannot identify target" } }
+                if target == id { fail Error { message: "cannot modify active husk.json" } }
+            }
+        }
+        remember(mut seed, name, info)
+        if info.kind == .File && contents.contains(name) {
+            if info.len > 8388608 || loaded + info.len > 33554432 { fail Error { message: "input budget exceeded" } }
+            loaded += info.len
+            seed.files.insert(name.clone(), host_read(c.root, name)?)
+        }
+        if info.kind == .Dir && (paths.read.contains(name) || paths.delete.contains(name)) {
+            for entry in host_list(c.root, name)? {
+                let child = if name == "." { entry.name.clone() } else { "$name/${entry.name}" }
+                if host_stat(c.root, child)? is .Some(meta) {
+                    if paths.delete.contains(name) && meta.kind != .File && meta.kind != .Dir {
+                        fail Error { message: "directory contains unsupported entries: $name" }
+                    }
+                    remember(mut seed, child, meta)
+                }
+            }
+        }
+    }
+    seed
+}
+
+priv fn populate(seed: Seed) needs { std.sys.Fs } fails { std.sys.IoError } {
+    std.sys.Fs.make_dir_all("/work")?
+    for d in seed.dirs {
+        if d != "." { std.sys.Fs.make_dir_all("/work/$d")? }
+    }
+    for name in seed.sizes.keys_view() {
+        let data = seed.files.lookup(name) ?? []
+        std.sys.Fs.write("/work/$name", data)?
+    }
+}
+
+priv struct Overlay {
+    policy: Policy,
+    sizes: Map<str, u64>,
+    changes: Vec<Change> = [],
+    written: u64 = 0,
+}
+
+priv fn account_write(mut overlay: Overlay, size: u64) fails { Error } {
+    if size > 33554432 - overlay.written { fail Error { message: "staged writes exceed 32 MiB" } }
+    overlay.written += size
+}
+
+priv fn record_write(mut overlay: Overlay, p: str) needs { std.sys.Fs } fails { Error, std.sys.IoError } {
+    account_write(mut overlay, std.sys.Fs.stat(p)?.len)?
+    let name = relative(p)
+    let _ = overlay.sizes.remove(name)
+    if mounted(overlay.policy, name) {
+        overlay.changes.push(.Write(name, std.sys.Fs.read(p)?))
+    }
+}

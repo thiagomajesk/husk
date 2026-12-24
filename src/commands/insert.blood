@@ -1,0 +1,17 @@
+namespace husk
+
+priv fn do_insert(t: Tool, mut overlay: Overlay) -> str needs { std.sys.Fs } fails { Error, std.sys.IoError, std.Malformed } {
+    let n = number(t.args[1])?
+    let lines = records(std.sys.Fs.read_text(t.source)?)
+    if n == 0 || n > lines.len() + 1 { fail Error { message: "line out of range" } }
+    let out = ""
+    for i in 0..=lines.len() {
+        if n == i + 1 {
+            if i > 0 && !out.ends_with("\n") { out.push("\n") }
+            out.push(t.args[2])
+            out.push("\n")
+        }
+        if i < lines.len() { out.push(lines[i]) }
+    }
+    store_text(t, out, mut overlay)?
+}

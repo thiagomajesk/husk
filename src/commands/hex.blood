@@ -1,0 +1,15 @@
+namespace husk
+
+priv fn do_hex(t: Tool, mut overlay: Overlay) -> str needs { std.sys.Fs } fails { Error, std.sys.IoError, std.Malformed } {
+    if t.flags.contains("--decode") {
+        let encoded = std.sys.Fs.read_text(t.source)?.trim()
+        let decoded: Option<Vec<u8>> = try std.enc.hex_decode_vec(encoded)
+        let .Some(data) = decoded else { fail Error { message: "invalid encoding" } }
+        if t.destination.is_empty() { return std.text.from_utf8(data)? }
+        return save_bytes(t, data, mut overlay)?
+    }
+    let bytes = std.sys.Fs.read(t.source)?
+    let text = std.enc.hex_str(bytes)
+    if t.destination.is_empty() { return "$text\n" }
+    store_text(t, text, mut overlay)?
+}

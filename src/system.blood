@@ -1,0 +1,19 @@
+namespace husk
+
+priv fn system_command(t: Tool, root: str, dry: bool) -> str
+    needs { std.sys.Env, std.sys.Fs, std.sys.Clock, Volume }
+    fails { Error, std.Malformed }
+{
+    match t.name {
+        "uname" => platform_name(),
+        "date" => current_date(t.flags.contains("--utc")),
+        "which" => which(t.args[0])?,
+        "env" => environment(t.args[0])?,
+        "df" => disk_available(root)?,
+        "sleep" => {
+            if !dry { std.time.sleep(duration(t.args[0])?) }
+            if dry { "skipped" } else { "done" }
+        },
+        _ => fail Error { message: "invalid system command" },
+    }
+}

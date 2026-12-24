@@ -1,0 +1,8 @@
+namespace husk
+
+priv fn do_toml(t: Tool, mut _overlay: Overlay) -> str needs { std.sys.Fs } fails { Error, std.sys.IoError, std.Malformed } {
+    let text = std.sys.Fs.read_text(t.source)?
+    let parsed: Option<toml.Value> = try toml.parse(text)
+    let .Some(doc) = parsed else { fail Error { message: "invalid TOML" } }
+    select_json(t, toml.encode_json(doc, false))?
+}

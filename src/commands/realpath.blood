@@ -1,0 +1,5 @@
+namespace husk
+
+priv fn do_realpath(t: Tool, mut _overlay: Overlay) -> str {
+    if t.source == "/work" { "/\n" } else { "/${relative(t.source)}\n" }
+}

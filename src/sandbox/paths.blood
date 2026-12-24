@@ -1,0 +1,41 @@
+namespace husk
+
+priv fn local(name: str) -> str fails { Error } {
+    if name.starts_with("./") { return local_clean(name[2..])? }
+    local_clean(name)?
+}
+
+priv fn local_clean(name: str) -> str fails { Error } {
+    for part in name.split("/") {
+        if part.is_empty() || part == "." || part == ".." || part.contains("\\") || part.contains(":") || part.contains("\0") {
+            fail Error { message: "invalid workspace path" }
+        }
+    }
+    "/work/$name"
+}
+
+priv fn relative(p: str) -> str {
+    if p == "/stdin" { return "-" }
+    if p == "/work" { return "." }
+    p["/work/".len()..].clone()
+}
+
+priv fn parent_name(p: str) -> str {
+    let parts = p.split("/")
+    if parts.len() == 1 { return "." }
+    std.text.join(parts.slice(0, parts.len() - 1), "/")
+}
+
+priv fn input_path(arg: str) -> str fails { Error } {
+    if arg == "-" { return "/stdin" }
+    local(arg)?
+}
+
+priv fn accepts_pipe(name: str) -> bool {
+    match name {
+        "tr" | "diff" | "join" | "patch" | "cat" | "head" | "tail" | "read" | "grep" | "wc" | "file" | "strings" |
+        "sort" | "uniq" | "cut" | "nl" | "json" | "yaml" | "toml" | "csv" | "xml" |
+        "jsonl" | "convert" | "hash" | "hex" | "base64" | "batch" => true,
+        _ => false,
+    }
+}

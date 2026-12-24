@@ -1,0 +1,8 @@
+namespace husk
+
+priv fn do_edit(t: Tool, mut overlay: Overlay) -> str needs { std.sys.Fs } fails { Error, std.sys.IoError, std.Malformed } {
+    let raw = std.sys.Fs.read_text(input_path(t.args[1])?)?
+    let edits: Option<Vec<LineEdit>> = try std.json.decode(raw)
+    let .Some(rows) = edits else { fail Error { message: "expected a JSON array of {start, end, text} edits" } }
+    edit_lines(t, rows, mut overlay)?
+}

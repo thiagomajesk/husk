@@ -1,0 +1,223 @@
+namespace husk
+
+priv struct Tool {
+    name: str,
+    args: Vec<str> = [],
+    flags: Map<str, str> = Map.new(),
+    source: str = "",
+    destination: str = "",
+    effects: Effects = Effects {},
+    recursive: bool = false,
+    load: bool = true,
+    limit: u64 = std.u64.MAX,
+    offset: u64 = 0,
+    depth: u64 = 64,
+}
+
+priv fn number(s: str) -> u64 fails { Error } {
+    std.num.parse_u64(s) catch {
+        std.Malformed { .. } => fail Error { message: "expected nonnegative integer: $s" },
+        std.Overflow { .. } => fail Error { message: "integer too large: $s" },
+    }
+}
+
+priv fn option(t: Tool, key: str, fallback: str) -> str {
+    t.flags.lookup(key) ?? fallback.clone()
+}
+
+priv fn read_path(arg: str) -> str fails { Error } {
+    if arg == "." || arg == "./" { return "/work" }
+    local(arg)?
+}
+
+priv fn parse_tool(args: Vec<str>, min: u64, max: u64, options: str) -> Tool fails { Error } {
+    let allowed = options.split(" ")
+    let t = Tool { name: args[0].clone() }
+    let literal = false
+    let i: u64 = 1
+    while i < args.len() {
+        let word = args[i]
+        i += 1
+        if literal || !word.starts_with("-") || word == "-" {
+            t.args.push(word.clone())
+            continue
+        }
+        if word == "--" {
+            literal = true
+            continue
+        }
+        let at = word.find("=") ?? word.len()
+        let key = word[0..at].clone()
+        if !allowed.contains(key) || t.flags.contains(key) { fail Error { message: "invalid or repeated option for ${t.name}: $key" } }
+        let value = ""
+        match key {
+            "--hidden" | "--ignore-case" | "--line-numbers" | "--all" | "--decode" | "--utc" | "--reverse" => {
+                if at < word.len() { fail Error { message: "unexpected value for $key" } }
+            },
+            _ => {
+                if at < word.len() { value = word[at + 1..].clone() }
+                else {
+                    if i == args.len() { fail Error { message: "missing value for $key" } }
+                    value = args[i].clone()
+                    i += 1
+                }
+                if value.is_empty() { fail Error { message: "empty value for $key" } }
+            },
+        }
+        if key == "--limit" { t.limit = number(value)? }
+        if key == "--offset" { t.offset = number(value)? }
+        if key == "--depth" {
+            t.depth = number(value)?
+            if t.depth > 64 { fail Error { message: "maximum depth is 64" } }
+        }
+        t.flags.insert(key, value)
+    }
+    if t.args.len() < min || t.args.len() > max { fail Error { message: "invalid arguments for ${t.name}" } }
+    t
+}
+
+priv fn validate_options(t: Tool) fails { Error } {
+    for key in ["-n", "-f", "-l", "--context"] {
+        if t.flags.lookup(key) is .Some(raw) {
+            let n = number(raw)?
+            if n == 0 && (key == "-f" || key == "-l" || t.name == "strings") { fail Error { message: "expected a positive integer" } }
+            if t.name == "grep" && n > 100 { fail Error { message: "maximum context is 100 lines" } }
+        }
+    }
+    let a = t.args
+    match t.name {
+        "json" | "yaml" | "toml" => {
+            if (a.len() == 2 && a[1] != "validate") || (a.len() == 3 && a[1] != "get") {
+                fail Error { message: "expected get KEY or validate" }
+            }
+        },
+        "csv" => {
+            if a.len() == 2 && (a[1] != "headers" || !t.flags.is_empty()) { fail Error { message: "expected headers without pagination" } }
+        },
+        "find" => {
+            let kind = option(t, "--type", "file")
+            if kind != "file" && kind != "dir" { fail Error { message: "expected --type file or dir" } }
+        },
+        "read" | "splice" => { let _ = line_range(a[1])? },
+        "insert" => { if number(a[1])? == 0 { fail Error { message: "line numbers start at 1" } } },
+        "truncate" => { if number(a[1])? > 8388608 { fail Error { message: "maximum size is 8 MiB" } } },
+        "replace" => { if a[1].is_empty() { fail Error { message: "empty search string" } } },
+        _ => (),
+    }
+}
+
+priv fn plan_tool(args: Vec<str>) -> Tool fails { Error } {
+    let t = options(args)?
+    validate_options(t)?
+    let a = t.args
+    let name = t.name
+    match name {
+        "pwd" | "capabilities" => return t,
+        "glob" => {
+            let pattern = relative(local(a[0])?)
+            let parts = pattern.split("/")
+            if parts.len() > 65 || pattern.len() > 1024 { fail Error { message: "glob pattern too long" } }
+            let i: u64 = 0
+            while i + 1 < parts.len() && !parts[i].contains("*") && !parts[i].contains("?") { i += 1 }
+            t.source = if i == 0 { "/work" } else { local(std.text.join(parts.slice(0, i), "/"))? }
+            t.recursive = true
+            t.load = false
+        },
+        "manifest" | "snapshot" | "changes" => {
+            let index: u64 = if name == "changes" { 1 } else { 0 }
+            t.source = read_path(a.get_cloned(index) ?? ".")?
+            if name == "changes" && a[0] != "-" { add_path(mut t.effects.read, local(a[0])?) }
+            t.recursive = true
+        },
+        "edit" => {
+            t.source = local(a[0])?
+            t.destination = t.source.clone()
+            if a[1] != "-" { add_path(mut t.effects.read, local(a[1])?) }
+        },
+        "convert" => {
+            let target = option(t, "--to", "")
+            if target != "json" && target != "jsonl" { fail Error { message: "expected --to json or jsonl" } }
+            let _ = input_format(t)?
+            t.source = local(a[0])?
+        },
+        "basename" | "dirname" | "realpath" => {
+            t.source = read_path(a[0])?
+            return t
+        },
+        "uname" | "df" | "which" | "date" | "sleep" | "env" => {
+            if name == "env" { t.effects.env.push(capability(a[0])?) }
+            else if name != "sleep" { t.effects.sys.push(name.clone()) }
+            if name == "sleep" { let _ = duration(a[0])? }
+            if name == "which" && (a[0].contains("/") || a[0].contains("\\") || a[0].contains(":") || a[0].is_empty()) { fail Error { message: "expected a program name" } }
+            return t
+        },
+        "tree" | "find" | "du" | "grep" => {
+            let index: u64 = if name == "grep" { 1 } else { 0 }
+            t.source = read_path(a.get_cloned(index) ?? ".")?
+            t.recursive = true
+            t.load = name == "grep"
+        },
+        "touch" => {
+            t.destination = local(a[0])?
+            t.load = false
+        },
+        "splice" | "append" | "insert" | "replace" | "truncate" | "format" => {
+            t.source = local(a[0])?
+            t.destination = t.source.clone()
+        },
+        "patch" => {
+            t.source = local(a[0])?
+            t.destination = local(a[1])?
+            t.effects.read.push(relative(t.destination))
+        },
+        "diff" | "join" => {
+            if a[0] == "-" && a[1] == "-" { fail Error { message: "only one input may be stdin" } }
+            t.source = input_path(a[0])?
+            if a[1] != "-" { add_path(mut t.effects.read, local(a[1])?) }
+        },
+        "zip" => {
+            t.destination = local(a[0])?
+            t.source = read_path(a[1])?
+            t.recursive = true
+        },
+        "tar" => {
+            if a[0] == "create" && a.len() == 3 {
+                t.source = read_path(a[2])?
+                t.destination = local(a[1])?
+                t.recursive = true
+            } else if a[0] == "extract" {
+                t.source = local(a[1])?
+                t.destination = local(a.get_cloned(2) ?? "${a[1]}.out")?
+            } else { fail Error { message: "tar create ARCHIVE SOURCE or tar extract ARCHIVE [DIR]" } }
+        },
+        "unzip" | "split" => {
+            t.source = local(a[0])?
+            t.destination = local(a.get_cloned(1) ?? "${a[0]}.out")?
+        },
+        "gzip" | "base64" | "hex" => {
+            t.source = local(a[0])?
+            if name == "gzip" || t.flags.contains("--output") {
+                let fallback = if t.flags.contains("--decode") { "${a[0]}.out" } else { "${a[0]}.gz" }
+                t.destination = local(option(t, "--output", fallback))?
+            }
+        },
+        "tr" => {
+            if a.len() == 3 { t.source = input_path(a[2])? }
+        },
+        _ => {
+            t.source = read_path(a[0])?
+            t.load = name != "exists" && name != "stat"
+        },
+    }
+    if !t.destination.is_empty() && t.source == t.destination && (name == "gzip" || name == "base64" || name == "hex" || name == "zip" || name == "tar") {
+        fail Error { message: "choose an output path different from the input" }
+    }
+    let input_index: u64 = if name == "grep" { 1 } else { 0 }
+    if accepts_pipe(name) && t.source == "/work/-" && a.get_cloned(input_index) == .Some("-") && name != "tr" {
+        t.source = "/stdin"
+        t.recursive = false
+    }
+    if !t.source.is_empty() && t.source != "/stdin" { add_path(mut t.effects.read, t.source) }
+    if !t.destination.is_empty() { add_path(mut t.effects.write, t.destination) }
+    t
+}

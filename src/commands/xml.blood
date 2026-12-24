@@ -1,0 +1,32 @@
+namespace husk
+
+priv fn do_xml(t: Tool, mut _overlay: Overlay) -> str needs { std.sys.Fs } fails { Error, std.sys.IoError, std.Malformed } {
+    let data = std.sys.Fs.read(t.source)?
+    let scanner = xml.Scanner.new()
+    scanner.push(data)
+    scanner.finish()
+    let names: Vec<str> = []
+    let stack: Vec<str> = []
+    let index: u64 = 0
+    loop {
+        let next = try scanner.next()
+        let .Ok(event) = next else { fail Error { message: "invalid XML" } }
+        match event {
+            .Token { token } => {
+                if token.kind is .StartTag || token.kind is .EmptyTag || token.kind is .EndTag {
+                    let tag = std.text.from_utf8_slice(scanner.buffer()[token.name_start..token.name_end])?
+                    if token.kind is .EndTag {
+                        if (stack.pop() ?? "") != tag { fail Error { message: "mismatched XML tag" } }
+                    } else {
+                        if page(t, index) { names.push(tag.clone()) }
+                        index += 1
+                        if token.kind is .StartTag { stack.push(tag) }
+                    }
+                }
+            },
+            .NeedMore | .Eof => break,
+        }
+    }
+    if index == 0 || !stack.is_empty() { fail Error { message: "incomplete XML" } }
+    "${std.json.encode(names)}\n"
+}

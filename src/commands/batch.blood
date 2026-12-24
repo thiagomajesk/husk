@@ -1,0 +1,76 @@
+namespace husk
+
+priv struct Step { name: str, op: Primitive }
+
+priv fn pipe_input(op: Primitive) -> bool {
+    match op {
+        .Cat(p) => p == "/stdin",
+        .ToolCmd(t) => t.source == "/stdin" || (t.name == "changes" && t.args[0] == "-") || ((t.name == "edit" || t.name == "diff" || t.name == "join") && t.args[1] == "-"),
+        _ => false,
+    }
+}
+
+priv fn load_plan(t: Tool, policy: Policy, imports: Vec<Binding>) -> str
+    needs { std.sys.Fs, std.sys.Stdio, std.os.Libc }
+    fails { Error, std.os.Errno, std.sys.IoError, std.Malformed }
+{
+    if t.source == "/stdin" { return std.text.from_utf8(write_input(.None)?)? }
+    let path = relative(t.source)
+    if covers(policy.grants.read, path) { return std.text.from_utf8(host_read(policy.root, path)?)? }
+    for b in imports {
+        if b.path == t.source { return std.sys.Fs.read_regular_bounded_nofollow(b.host, 8388608)?.to_str()? }
+    }
+    fail Error { message: "batch requires a readable plan or standard input" }
+}
+
+priv fn plan_batch(raw: str, policy: Policy, explain: bool, mut effects: Effects) -> Vec<Step> fails { Error } {
+    let parsed: Option<Vec<Vec<str>>> = try std.json.decode(raw)
+    let .Some(rows) = parsed else { fail Error { message: "expected a JSON array of argument arrays" } }
+    if rows.is_empty() || rows.len() > 128 { fail Error { message: "expected 1 to 128 batch steps" } }
+    let steps: Vec<Step> = []
+    for args in rows {
+        let op = command(args)?
+        let name = args[0]
+        let e = infer(op)
+        if name == "batch" || name == "sleep" || !e.sys.is_empty() || !e.env.is_empty() {
+            fail Error { message: "unsupported batch command: $name" }
+        }
+        if pipe_input(op) || (name == "write" && args.len() == 2) {
+            fail Error { message: "batch steps require explicit inputs" }
+        }
+        if op is .ToolCmd(tool) {
+            if name == "tr" && tool.source.is_empty() { fail Error { message: "batch tr requires a file" } }
+        }
+        if !explain {
+            if op is .Move(a, b) { check_move(policy, a, b)? }
+            authorize(policy, e)?
+        }
+        for p in e.read { if !effects.read.contains(p) { effects.read.push(p.clone()) } }
+        for p in e.write { if !effects.write.contains(p) { effects.write.push(p.clone()) } }
+        for p in e.delete { if !effects.delete.contains(p) { effects.delete.push(p.clone()) } }
+        steps.push(Step { name: name.clone(), op })
+    }
+    steps
+}
+
+priv fn execute_batch(steps: Vec<Step>, mut overlay: Overlay, dry: bool) -> str
+    needs { std.sys.Fs, std.sys.Stdio } fails { Error, std.sys.IoError, std.Malformed }
+{
+    let out = "["
+    for step in steps {
+        let before = overlay.changes.len()
+        let text = execute(step.op, mut overlay)?
+        let effects = infer(step.op)
+        if out.len() > 1 { out.push(",") }
+        if !effects.write.is_empty() || !effects.delete.is_empty() {
+            let target = if effects.write.is_empty() { effects.delete[0].clone() } else { effects.write[0].clone() }
+            let storage = if overlay.changes.len() > before { "host" } else { "memory" }
+            out.push(std.json.encode(Receipt { command: step.name.clone(), target, storage, dry_run: dry }))
+        } else if structured(step.name) && !json_lines(step.op) {
+            out.push(text.trim())
+        } else { out.push(std.json.encode(text)) }
+        if out.len() > 33554432 { fail Error { message: "batch output exceeds 32 MiB" } }
+    }
+    out.push("]\n")
+    out
+}

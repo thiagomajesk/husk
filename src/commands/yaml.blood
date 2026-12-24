@@ -1,0 +1,30 @@
+namespace husk
+
+priv fn yaml_json(doc: yaml.Doc, node: yaml.NodeId, depth: u64) -> str fails { Error } {
+    if depth > 64 { fail Error { message: "YAML too deep" } }
+    if doc.kind(node) == .Scalar { return std.json.encode(doc.as_str(node) ?? "") }
+    let mapping = doc.kind(node) == .Map
+    if !mapping && doc.kind(node) != .Seq { fail Error { message: "unsupported YAML node" } }
+    let items: Vec<str> = []
+    let child = doc.first_child(node)
+    while child is .Some(id) {
+        let value = yaml_json(doc, id, depth + 1)?
+        child = doc.next_child(node, id)
+        if mapping {
+            let .Some(v) = child else { fail Error { message: "invalid YAML pair" } }
+            if doc.kind(id) != .Scalar { fail Error { message: "expected scalar YAML key" } }
+            items.push("$value:${yaml_json(doc, v, depth + 1)?}")
+            child = doc.next_child(node, v)
+        } else { items.push(value) }
+    }
+    let body = std.text.join(items, ",")
+    if mapping { "{$body}" } else { "[$body]" }
+}
+
+priv fn do_yaml(t: Tool, mut _overlay: Overlay) -> str needs { std.sys.Fs } fails { Error, std.sys.IoError, std.Malformed } {
+    let text = std.sys.Fs.read_text(t.source)?
+    let parsed: Option<yaml.Doc> = try yaml.parse(text)
+    let .Some(doc) = parsed else { fail Error { message: "invalid YAML" } }
+    let .Some(root) = doc.root_id() else { fail Error { message: "empty YAML" } }
+    select_json(t, yaml_json(doc, root, 0)?)?
+}

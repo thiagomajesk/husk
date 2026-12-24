@@ -1,0 +1,6 @@
+namespace husk
+
+priv fn do_nl(t: Tool, mut _overlay: Overlay) -> str needs { std.sys.Fs } fails { std.sys.IoError, std.Malformed } {
+    let lines = text_lines(t)?
+    render_lines(t, lines, 0, lines.len())
+}

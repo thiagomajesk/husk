@@ -1,0 +1,5 @@
+namespace husk
+
+priv fn do_pwd(_t: Tool, mut _overlay: Overlay) -> str {
+    "/\n"
+}

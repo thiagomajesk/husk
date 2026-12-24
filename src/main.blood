@@ -1,0 +1,21 @@
+namespace husk
+
+pub fn main() -> u8 {
+    provide { std.sys.Host, Volume, std.os.Libc } {
+        let message = try {
+            let result = run(std.os.args(), std.sys.Env.var("HUSK_PERMISSION_SET"))?
+            std.sys.Stdio.write_out(result)?
+            ""
+        } catch {
+            Error { message } => message,
+            std.os.Errno { code } => "host filesystem error (errno $code)",
+            std.sys.IoError { path, .. } => "I/O error: $path",
+            std.Malformed { .. } => "expected UTF-8 text",
+        }
+        if !message.is_empty() {
+            std.sys.Stdio.eprintln("husk: $message")
+            return 1
+        }
+        0
+    }
+}

@@ -1,0 +1,25 @@
+namespace husk
+
+priv fn do_replace(t: Tool, mut overlay: Overlay) -> str needs { std.sys.Fs } fails { Error, std.sys.IoError, std.Malformed } {
+    let s = std.sys.Fs.read_text(t.source)?
+    let old = t.args[1]
+    let new = t.args[2]
+    if old.is_empty() { fail Error { message: "empty search string" } }
+    let first = s.find(old) ?? s.len()
+    if first == s.len() { fail Error { message: "text not found" } }
+    if !t.flags.contains("--all") {
+        let next = first + 1
+        while !s.is_char_boundary(next) { next += 1 }
+        if (s.find_from(old, next) ?? s.len()) < s.len() { fail Error { message: "multiple matches, use --all" } }
+    }
+    if new.len() > old.len() {
+        let size = s.len()
+        let at = first
+        while at < s.len() {
+            size += new.len() - old.len()
+            if size > 8388608 { fail Error { message: "replacement exceeds 8 MiB" } }
+            at = s.find_from(old, at + old.len()) ?? s.len()
+        }
+    }
+    store_text(t, s.replace(old, new), mut overlay)?
+}

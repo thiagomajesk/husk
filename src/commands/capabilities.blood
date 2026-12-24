@@ -1,0 +1,101 @@
+namespace husk
+
+@derive(std.Json)
+priv struct CommandSpec {
+    name: str,
+    operands: str,
+    flags: Vec<str>,
+    permissions: Vec<str>,
+    stdin: bool,
+    batch: bool,
+}
+
+priv struct Definition { spec: CommandSpec, min: u64, max: u64, options: str }
+
+priv fn definition(name: str, operands: str, min: u64, max: u64, options: str, access: str) -> Definition {
+    let flags: Vec<str> = if options.is_empty() { [] } else { options.split(" ") }
+    let permissions: Vec<str> = if access.is_empty() { [] } else { access.split(" ") }
+    let stdin = accepts_pipe(name) || name == "write" || name == "changes" || name == "edit"
+    let batch = name != "batch" && name != "sleep" && !access.starts_with("sys:") && name != "env"
+    let spec = CommandSpec { name: name.clone(), operands: operands.clone(), flags, permissions, stdin, batch }
+    Definition { spec, min, max, options: options.clone() }
+}
+
+// Keep the parser and discovery interface on the same definitions.
+priv fn registry() -> Vec<Definition> {
+    [
+        definition("append", "<file> <text>", 2, 2, "", "read write"),
+        definition("base64", "<file>", 1, 1, "--decode --output", "read write:output"),
+        definition("basename", "<path>", 1, 1, "", ""),
+        definition("batch", "<plan>", 1, 1, "", "read steps"),
+        definition("capabilities", "", 0, 0, "", ""),
+        definition("cat", "<file>", 1, 1, "", "read"),
+        definition("changes", "<snapshot> [<path>]", 1, 2, "--depth --hidden --exclude", "read"),
+        definition("convert", "<file> --to <format>", 1, 1, "--from --to", "read"),
+        definition("cp", "<src> <dst>", 2, 2, "", "read write"),
+        definition("csv", "<file> [headers]", 1, 2, "--limit --offset", "read"),
+        definition("cut", "<file>", 1, 1, "--limit --offset -d -f", "read"),
+        definition("date", "", 0, 0, "--utc", "sys:date"),
+        definition("df", "", 0, 0, "", "sys:df"),
+        definition("diff", "<old> <new>", 2, 2, "--context", "read"),
+        definition("dirname", "<path>", 1, 1, "", ""),
+        definition("du", "[<path>]", 0, 1, "--depth --hidden --exclude", "read"),
+        definition("echo", "[<text>...]", 0, std.u64.MAX, "", ""),
+        definition("edit", "<file> <edits>", 2, 2, "", "read write"),
+        definition("env", "<name>", 1, 1, "", "env"),
+        definition("exists", "<path>", 1, 1, "", "read"),
+        definition("file", "<file>", 1, 1, "", "read"),
+        definition("find", "[<dir>]", 0, 1, "--depth --hidden --exclude --limit --offset --name --type --ignore-case", "read"),
+        definition("format", "<file>", 1, 1, "", "read write"),
+        definition("glob", "<pattern>", 1, 1, "--depth --hidden --exclude --limit --offset", "read"),
+        definition("grep", "<text> [<path>]", 1, 2, "--depth --hidden --exclude --limit --offset --ignore-case --line-numbers --context", "read"),
+        definition("gzip", "<file>", 1, 1, "--decode --output", "read write"),
+        definition("hash", "<file>", 1, 1, "", "read"),
+        definition("head", "<file>", 1, 1, "-n --line-numbers --limit --offset", "read"),
+        definition("hex", "<file>", 1, 1, "--decode --output", "read write:output"),
+        definition("insert", "<file> <line> <text>", 3, 3, "", "read write"),
+        definition("join", "<left> <right>", 2, 2, "--limit --offset", "read"),
+        definition("json", "<file> | <file> get <key> | <file> validate", 1, 3, "", "read"),
+        definition("jsonl", "<file>", 1, 1, "--limit --offset", "read"),
+        definition("ls", "[<dir>]", 0, 1, "", "read"),
+        definition("manifest", "[<path>]", 0, 1, "--depth --hidden --exclude", "read"),
+        definition("mkdir", "<dir>", 1, 1, "", "write"),
+        definition("mv", "<src> <dst>", 2, 2, "", "read write delete"),
+        definition("nl", "<file>", 1, 1, "--limit --offset", "read"),
+        definition("patch", "<diff> <target>", 2, 2, "", "read write"),
+        definition("pwd", "", 0, 0, "", ""),
+        definition("read", "<file> <start>:<end>", 2, 2, "--line-numbers --limit --offset", "read"),
+        definition("realpath", "<path>", 1, 1, "", ""),
+        definition("replace", "<file> <old> <new>", 3, 3, "--all", "read write"),
+        definition("rm", "<path>", 1, 1, "", "delete"),
+        definition("sleep", "<duration>", 1, 1, "", ""),
+        definition("snapshot", "[<path>]", 0, 1, "--depth --hidden --exclude", "read"),
+        definition("sort", "<file>", 1, 1, "--limit --offset --ignore-case --reverse", "read"),
+        definition("splice", "<file> <start>:<end> <text>", 3, 3, "", "read write"),
+        definition("split", "<file> [<dir>]", 1, 2, "-l", "read write"),
+        definition("stat", "<path>", 1, 1, "", "read"),
+        definition("strings", "<file>", 1, 1, "--limit --offset -n", "read"),
+        definition("tail", "<file>", 1, 1, "-n --line-numbers --limit --offset", "read"),
+        definition("tar", "create <archive> <source> | extract <archive> [<dir>]", 2, 3, "", "read write"),
+        definition("toml", "<file> | <file> get <key> | <file> validate", 1, 3, "", "read"),
+        definition("touch", "<file>", 1, 1, "", "write"),
+        definition("tr", "<from> <to> [<file>]", 2, 3, "", "read"),
+        definition("tree", "[<dir>]", 0, 1, "--depth --hidden --exclude --limit --offset", "read"),
+        definition("truncate", "<file> <bytes>", 2, 2, "", "read write"),
+        definition("uname", "", 0, 0, "", "sys:uname"),
+        definition("uniq", "<file>", 1, 1, "--limit --offset --ignore-case", "read"),
+        definition("unzip", "<archive> [<dir>]", 1, 2, "", "read write"),
+        definition("wc", "<file>", 1, 1, "", "read"),
+        definition("which", "<program>", 1, 1, "", "sys:which"),
+        definition("write", "<file> [<text>]", 1, 2, "", "write"),
+        definition("xml", "<file>", 1, 1, "--limit --offset", "read"),
+        definition("yaml", "<file> | <file> get <key> | <file> validate", 1, 3, "", "read"),
+        definition("zip", "<archive> <source>", 2, 2, "", "read write"),
+    ]
+}
+
+priv fn capabilities() -> str {
+    let specs: Vec<CommandSpec> = []
+    for entry in registry() { specs.push(entry.spec.clone()) }
+    "${std.json.encode(specs)}\n"
+}

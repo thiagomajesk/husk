@@ -1,0 +1,33 @@
+namespace husk
+
+priv fn json_lines(op: Primitive) -> bool {
+    if op is .ToolCmd(t) { return t.name == "convert" && option(t, "--to", "") == "jsonl" }
+    false
+}
+
+priv fn input_format(t: Tool) -> str fails { Error } {
+    let ext = t.args[0].split(".")
+    let format = option(t, "--from", ext[ext.len() - 1])
+    match format {
+        "json" | "jsonl" | "yaml" | "toml" | "csv" | "xml" => format.clone(),
+        "yml" => "yaml",
+        _ => fail Error { message: "use --from json, jsonl, yaml, toml, csv or xml" },
+    }
+}
+
+priv fn do_convert(t: Tool, mut overlay: Overlay) -> str needs { std.sys.Fs } fails { Error, std.sys.IoError, std.Malformed } {
+    let raw = match input_format(t)? {
+        "json" => do_json(t, mut overlay)?,
+        "jsonl" => do_jsonl(t, mut overlay)?,
+        "yaml" => do_yaml(t, mut overlay)?,
+        "toml" => do_toml(t, mut overlay)?,
+        "csv" => do_csv(t, mut overlay)?,
+        _ => do_xml(t, mut overlay)?,
+    }
+    if option(t, "--to", "") == "json" || !raw.starts_with("[") { return raw.clone() }
+    let rows: Option<Vec<std.json.Value>> = try std.json.decode(raw)
+    let .Some(items) = rows else { fail Error { message: "invalid JSON array" } }
+    let result = ""
+    for item in items { result.push("${std.json.encode(item)}\n") }
+    result
+}

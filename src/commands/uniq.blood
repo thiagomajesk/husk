@@ -1,0 +1,10 @@
+namespace husk
+
+priv fn do_uniq(t: Tool, mut _overlay: Overlay) -> str needs { std.sys.Fs } fails { std.sys.IoError, std.Malformed } {
+    let rows: Vec<str> = []
+    let ignore = t.flags.contains("--ignore-case")
+    for line in text_lines(t)? {
+        if rows.is_empty() || folded(rows[rows.len() - 1], ignore) != folded(line, ignore) { rows.push(line.clone()) }
+    }
+    render_lines(t, rows, 0, rows.len())
+}

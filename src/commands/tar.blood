@@ -1,0 +1,43 @@
+namespace husk
+
+priv fn do_tar(t: Tool, mut overlay: Overlay) -> str needs { std.sys.Fs } fails { Error, std.sys.IoError } {
+    if t.args[0] == "create" {
+        let writer = tar.Writer.new()
+        let out: Vec<u8> = []
+        for item in packed_entries(t, overlay)? {
+            let name = archive_name(t, item.name)
+            let dir = item.kind == "dir"
+            let data: Vec<u8> = if dir { [] } else { std.sys.Fs.read("/work/${item.name}")? }
+            let header = if dir { tar.Header.dir(name) } else { tar.Header.file(name, data.len()) }
+            let status = try writer.write_entry(header, data, mut out)
+            if status.is_err() { fail Error { message: "cannot archive $name" } }
+        }
+        let done = try tar.Writer.finish(move writer, mut out)
+        if done.is_err() { fail Error { message: "cannot finish tar" } }
+        return save_bytes(t, out, mut overlay)?
+    }
+    let tree = begin_tree(t, mut overlay)?
+    let reader = tar.Reader.new()
+    reader.push(std.sys.Fs.read(t.source)?)
+    reader.finish()
+    let name = ""
+    let dir = false
+    let data = std.bytes.Bytes.new()
+    loop {
+        let next = try reader.next()
+        let .Ok(event) = next else { fail Error { message: "invalid tar" } }
+        match event {
+            .Entry(header) => {
+                if header.kind != .Regular && header.kind != .Directory { fail Error { message: "tar links are unsupported" } }
+                name = header.path.clone()
+                dir = header.kind == .Directory
+                data.clear()
+            },
+            .Data { at, len } => data.push_bytes(reader.buffer()[at..at + len]),
+            .EntryEnd => emit_entry(mut tree, name, dir, data.view_of(), mut overlay)?,
+            .NeedMore => fail Error { message: "incomplete tar" },
+            .End => break,
+        }
+    }
+    ""
+}

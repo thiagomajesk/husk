@@ -1,0 +1,13 @@
+namespace husk
+
+@derive(std.Json)
+priv struct Baseline { root: str, hidden: bool, depth: u64, exclude: str, entries: Vec<Fingerprint> }
+
+priv fn baseline(t: Tool, overlay: Overlay) -> Baseline needs { std.sys.Fs } fails { std.sys.IoError } {
+    Baseline { root: relative(t.source), hidden: t.flags.contains("--hidden"), depth: t.depth,
+        exclude: option(t, "--exclude", ""), entries: inventory(t, overlay)? }
+}
+
+priv fn do_snapshot(t: Tool, mut overlay: Overlay) -> str needs { std.sys.Fs } fails { std.sys.IoError } {
+    "${std.json.encode(baseline(t, overlay)?)}\n"
+}

@@ -1,0 +1,7 @@
+namespace husk
+
+priv fn mkdir(path: str, mut overlay: Overlay) needs { std.sys.Fs } fails { std.sys.IoError } {
+    std.sys.Fs.create_dir(path)?
+    let name = relative(path)
+    if mounted(overlay.policy, name) { overlay.changes.push(.Mkdir(name)) }
+}

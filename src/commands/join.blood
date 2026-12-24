@@ -1,0 +1,31 @@
+namespace husk
+
+priv fn do_join(t: Tool, mut _overlay: Overlay) -> str needs { std.sys.Fs } fails { Error, std.sys.IoError, std.Malformed } {
+    let left = read_csv(t.source)?
+    let right = read_csv(input_path(t.args[1])?)?
+    let index: Map<str, Vec<str>> = Map.new()
+    for row in right {
+        if row.is_empty() { continue }
+        if index.contains(row[0]) { fail Error { message: "duplicate key in right input" } }
+        index.insert(row[0].clone(), row.clone())
+    }
+    let rows: Vec<Vec<str>> = []
+    let count: u64 = 0
+    let size: u64 = 0
+    for row in left {
+        if row.is_empty() { continue }
+        if index.get_view(row[0]) is .Some(other) {
+            if page(t, count) {
+                let fields = row.clone()
+                for j in 1..other.len() {
+                    size += other[j].len() + 1
+                    if size > 8388608 { fail Error { message: "join too large" } }
+                    fields.push(other[j].clone())
+                }
+                rows.push(fields)
+            }
+            count += 1
+        }
+    }
+    "${std.json.encode(rows)}\n"
+}

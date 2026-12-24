@@ -1,0 +1,7 @@
+namespace husk
+
+priv fn do_tail(t: Tool, mut _overlay: Overlay) -> str needs { std.sys.Fs } fails { Error, std.sys.IoError, std.Malformed } {
+    let lines = text_lines(t)?
+    let count = std.num.min(lines.len(), number(option(t, "-n", "10"))?)
+    render_lines(t, lines, lines.len() - count, lines.len())
+}

@@ -1,0 +1,16 @@
+namespace husk
+
+priv fn line_range(raw: str) -> (u64, u64) fails { Error } {
+    let parts = raw.split(":")
+    if parts.len() != 2 { fail Error { message: "expected START:END" } }
+    let start = number(parts[0])?
+    let end = number(parts[1])?
+    if start == 0 || end < start { fail Error { message: "invalid line range" } }
+    (start, end)
+}
+
+priv fn do_read(t: Tool, mut _overlay: Overlay) -> str needs { std.sys.Fs } fails { Error, std.sys.IoError, std.Malformed } {
+    let (start, end) = line_range(t.args[1])?
+    let lines = text_lines(t)?
+    render_lines(t, lines, start - 1, std.num.min(end, lines.len()))
+}

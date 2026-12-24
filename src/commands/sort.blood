@@ -1,0 +1,12 @@
+namespace husk
+
+priv fn do_sort(t: Tool, mut _overlay: Overlay) -> str needs { std.sys.Fs } fails { std.sys.IoError, std.Malformed } {
+    let lines = text_lines(t)?
+    let ignore = t.flags.contains("--ignore-case")
+    let reverse = t.flags.contains("--reverse")
+    lines.sort_by { a, b =>
+        let order = std.text.cmp(folded(a, ignore), folded(b, ignore))
+        if reverse { order.reverse() } else { order }
+    }
+    render_lines(t, lines, 0, lines.len())
+}

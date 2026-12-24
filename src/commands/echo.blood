@@ -1,0 +1,5 @@
+namespace husk
+
+priv fn echo(text: str) -> str {
+    "$text\n"
+}

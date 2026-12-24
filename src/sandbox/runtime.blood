@@ -1,0 +1,115 @@
+namespace husk
+
+@derive(std.Json)
+priv struct Receipt { command: str, target: str, storage: str, dry_run: bool }
+
+priv struct Input { path: str, bytes: std.bytes.Bytes }
+@derive(std.Json)
+priv struct Preview { dry_run: bool, destination: str, bytes: u64 }
+
+priv fn add_path(mut names: Vec<str>, path: str) {
+    let name = relative(path)
+    if !names.contains(name) { names.push(name) }
+}
+
+priv fn bounded(text: str, maximum: u64) -> str fails { Error } {
+    if text.len() > maximum { fail Error { message: "output exceeds --max-bytes" } }
+    text.clone()
+}
+
+priv struct Invocation {
+    steps: Vec<Step>,
+    json: bool,
+    max_bytes: u64,
+    name: str,
+    imports: Vec<Binding>,
+    export: Option<Binding>,
+    check_only: bool,
+    dry_run: bool,
+}
+
+priv fn collect_inputs(op: Primitive, effects: Effects, mut contents: Vec<str>) {
+    let load = match op {
+        .Copy(_, _) | .Move(_, _) | .Cat(_) => true,
+        .ToolCmd(t) => t.load,
+        _ => false,
+    }
+    if load {
+        for path in effects.read {
+            if !contents.contains(path) { contents.push(path.clone()) }
+        }
+    }
+}
+
+priv fn sandbox(op: Primitive, call: Invocation, move policy: Policy, move effects: Effects) -> str
+    needs { std.sys.Fs, std.sys.Stdio, std.os.Libc }
+    fails { Error, std.os.Errno, std.sys.IoError, std.Malformed }
+{
+    let dry_run = call.dry_run
+    let contents: Vec<str> = []
+    if call.steps.is_empty() {
+        collect_inputs(op, effects, mut contents)
+    } else {
+        for step in call.steps { collect_inputs(step.op, infer(step.op), mut contents) }
+    }
+    for binding in call.imports {
+        if mounted(policy, relative(binding.path)) { fail Error { message: "import conflicts with mount" } }
+    }
+    if call.export is .Some(dest) {
+        let name = relative(dest.path)
+        if mounted(policy, name) && !covers(policy.grants.read, name) { fail Error { message: "export requires read permission" } }
+        add_path(mut contents, dest.path)
+        add_path(mut effects.read, dest.path)
+    }
+    if call.check_only { return "" }
+    let seed = snapshot(policy, effects, contents)?
+    if op is .ToolCmd(t) {
+        if t.recursive { expand_tree(policy, t, mut seed)? }
+    }
+    for step in call.steps {
+        if step.op is .ToolCmd(t) {
+            if t.recursive { expand_tree(policy, t, mut seed)? }
+        }
+    }
+    let overlay = Overlay { policy, sizes: seed.sizes.clone() }
+    let inputs: Vec<Input> = []
+    for binding in call.imports {
+        let bytes = std.sys.Fs.read_regular_bounded_nofollow(binding.host, 8388608)?
+        inputs.push(Input { path: binding.path.clone(), bytes })
+    }
+    let data: Vec<u8> = []
+    let result = provide { std.sys.MemFs } {
+        populate(seed)?
+        for input in inputs {
+            std.sys.Fs.write(input.path, input.bytes.view_of().to_vec())?
+        }
+        if call.steps.is_empty() && pipe_input(op) { std.sys.Fs.write("/stdin", write_input(.None)?)? }
+        let text = if call.steps.is_empty() { execute(op, mut overlay)? }
+            else { execute_batch(call.steps, mut overlay, dry_run)? }
+        if call.export is .Some(dest) { data = std.sys.Fs.read(dest.path)? }
+        text
+    }
+    if call.steps.is_empty() && (!effects.write.is_empty() || !effects.delete.is_empty()) {
+        let target = if effects.write.is_empty() { effects.delete[0].clone() } else { effects.write[0].clone() }
+        let storage = if overlay.changes.is_empty() { "memory" } else { "host" }
+        let receipt = Receipt { command: call.name.clone(), target, storage, dry_run }
+        result.push("${std.json.encode(receipt)}\n")
+    }
+    if call.json && (!structured(call.name) || json_lines(op)) && effects.write.is_empty() && effects.delete.is_empty() {
+        result = "${std.json.encode(result)}\n"
+    }
+    if result.len() > call.max_bytes { fail Error { message: "output exceeds --max-bytes" } }
+    if !dry_run {
+        for change in overlay.changes { apply(overlay.policy.root, change)? }
+    }
+    if call.export is .Some(dest) {
+        if dry_run {
+            let preview = Preview { dry_run: true, destination: dest.host.clone(), bytes: data.len() }
+            return bounded("$result${std.json.encode(preview)}\n", call.max_bytes)?
+        }
+        let fd = std.sys.Fs.open(dest.host, .CreateNew)?
+        defer std.sys.Fs.close_quiet(move fd)
+        std.sys.Fs.write_all(fd, data)?
+    }
+    result
+}

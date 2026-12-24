@@ -1,0 +1,19 @@
+namespace husk
+
+priv fn do_find(t: Tool, mut overlay: Overlay) -> str needs { std.sys.Fs } fails { std.sys.IoError } {
+    let raw = option(t, "--name", "*")
+    let ignore = t.flags.contains("--ignore-case")
+    let pattern = if ignore { std.text.ascii_lower_str(raw) } else { raw.clone() }
+    let kind = option(t, "--type", "")
+    let paths: Vec<str> = []
+    let index: u64 = 0
+    for entry in walk(t, overlay)? {
+        if kind != "" && entry.kind != kind { continue }
+        let name = leaf(entry.name)
+        if glob(pattern, if ignore { std.text.ascii_lower_str(name) } else { name.clone() }) {
+            if page(t, index) { paths.push(entry.name.clone()) }
+            index += 1
+        }
+    }
+    "${std.json.encode(paths)}\n"
+}

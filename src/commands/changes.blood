@@ -1,0 +1,29 @@
+namespace husk
+
+@derive(std.Json)
+priv struct Delta { added: Vec<str> = [], removed: Vec<str> = [], modified: Vec<str> = [] }
+
+priv fn do_changes(t: Tool, mut overlay: Overlay) -> str needs { std.sys.Fs } fails { Error, std.sys.IoError, std.Malformed } {
+    let input = std.sys.Fs.read_text(input_path(t.args[0])?)?
+    let old: Option<Baseline> = try std.json.decode(input)
+    let .Some(prev) = old else { fail Error { message: "invalid snapshot" } }
+    let now = baseline(t, overlay)?
+    if prev.root != now.root || prev.hidden != now.hidden || prev.depth != now.depth || prev.exclude != now.exclude {
+        fail Error { message: "snapshot root or filters differ" }
+    }
+    let index: Map<str, Fingerprint> = Map.new()
+    for item in prev.entries {
+        if index.contains(item.path) { fail Error { message: "duplicate snapshot path" } }
+        index.insert(item.path.clone(), item.clone())
+    }
+    let delta = Delta {}
+    for row in now.entries {
+        if index.get_view(row.path) is .Some(old_row) {
+            if row.kind != old_row.kind || row.sha256 != old_row.sha256 || row.size != old_row.size { delta.modified.push(row.path.clone()) }
+        } else { delta.added.push(row.path.clone()) }
+        let _ = index.remove(row.path)
+    }
+    for path in index.keys_view() { delta.removed.push(path.clone()) }
+    delta.removed.sort()
+    "${std.json.encode(delta)}\n"
+}

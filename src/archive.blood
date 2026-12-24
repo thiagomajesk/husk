@@ -1,0 +1,60 @@
+namespace husk
+
+// Extraction and splitting only materialize a new subtree. Its root is the
+// single write path checked by the policy and represented in the receipt.
+priv struct OutputTree {
+    root: str,
+    host: bool,
+    entries: u64 = 0,
+    bytes: u64 = 0,
+}
+
+priv fn begin_tree(t: Tool, mut overlay: Overlay) -> OutputTree needs { std.sys.Fs } fails { Error, std.sys.IoError } {
+    if std.sys.Fs.exists(t.destination)? { fail Error { message: "output directory must be new" } }
+    mkdir(t.destination, mut overlay)?
+    OutputTree { root: t.destination.clone(), host: mounted(overlay.policy, relative(t.destination)) }
+}
+
+priv fn emit_entry(mut tree: OutputTree, name: str, directory: bool, bytes: [u8], mut overlay: Overlay)
+    needs { std.sys.Fs } fails { Error, std.sys.IoError }
+{
+    let raw = if name.ends_with("/") { name[0..name.len() - 1].clone() } else { name.clone() }
+    let clean = relative(local(raw)?)
+    let parts = clean.split("/")
+    tree.bytes += bytes.len
+    if parts.len() > 64 || clean.len() > 4096 || tree.bytes > 33554432 {
+        fail Error { message: "output exceeds path or content budget" }
+    }
+    let path = tree.root.clone()
+    for i in 0..parts.len() {
+        path.push("/${parts[i]}")
+        let dir = directory || i + 1 < parts.len()
+        if std.sys.Fs.exists(path)? {
+            if dir && std.sys.Fs.stat(path)?.kind == .Dir { continue }
+            fail Error { message: "duplicate output: $name" }
+        }
+        tree.entries += 1
+        if tree.entries > 4096 { fail Error { message: "too many output entries" } }
+        if dir {
+            std.sys.Fs.create_dir(path)?
+            if tree.host { overlay.changes.push(.Mkdir(relative(path))) }
+        } else {
+            account_write(mut overlay, bytes.len)?
+            std.sys.Fs.write(path, bytes.to_vec())?
+            if tree.host { overlay.changes.push(.Create(relative(path), bytes.to_vec())) }
+        }
+    }
+}
+
+priv fn packed_entries(t: Tool, overlay: Overlay) -> Vec<Entry> needs { std.sys.Fs } fails { Error, std.sys.IoError } {
+    let entries = walk(t, overlay)?
+    if entries.len() > 4096 { fail Error { message: "too many archive entries" } }
+    return entries
+}
+
+priv fn archive_name(t: Tool, name: str) -> str {
+    let base = relative(t.source)
+    if name == base { return leaf(name) }
+    if base == "." { return name.clone() }
+    name[base.len() + 1..].clone()
+}

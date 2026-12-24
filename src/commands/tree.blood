@@ -1,0 +1,8 @@
+namespace husk
+
+priv fn do_tree(t: Tool, mut overlay: Overlay) -> str needs { std.sys.Fs } fails { std.sys.IoError } {
+    let rows = walk(t, overlay)?
+    let start = std.num.min(t.offset, rows.len())
+    let end = start + std.num.min(t.limit, rows.len() - start)
+    "${std.json.encode(rows.slice(start, end))}\n"
+}

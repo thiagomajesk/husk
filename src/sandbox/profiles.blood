@@ -1,0 +1,80 @@
+namespace husk
+
+priv fn next_key(mut parser: std.json.Pull) -> Option<str> fails { std.json.Bad, std.Malformed } {
+    let scratch = std.bytes.Bytes.new()
+    let .Some(bytes) = parser.next_field_key_bytes(mut scratch)? else { return .None }
+    .Some(std.text.from_utf8_slice(bytes)?)
+}
+
+// Reject ambiguous policies instead of letting a later key replace an earlier grant.
+priv fn read_sets(bytes: [u8], name: str) -> Effects fails { Error, std.json.Bad, std.Malformed } {
+    let parser = std.json.Pull.new(bytes)
+    parser.enter_object()?
+    let key = next_key(mut parser)? ?? ""
+    if key != "permissions" { fail Error { message: "expected permissions in husk.json" } }
+    parser.enter_object()?
+    let names: Set<str> = Set.new()
+    let selected: Option<Effects> = .None
+    loop {
+        let .Some(label) = next_key(mut parser)? else { break }
+        if label.is_empty() || !names.insert(label.clone()) { fail Error { message: "empty or duplicate permission set: $label" } }
+        parser.enter_object()?
+        let keys: Set<str> = Set.new()
+        let grants = Effects {}
+        loop {
+            let .Some(kind) = next_key(mut parser)? else { break }
+            if !keys.insert(kind.clone()) { fail Error { message: "duplicate permission in $label: $kind" } }
+            let paths = parser.decode<Vec<str>>()?
+            let normalized: Vec<str> = []
+            for path in paths {
+                if kind == "env" || kind == "sys" { normalized.push(capability(path)?) }
+                else { normalized.push(grant(path)?) }
+            }
+            match kind {
+                "env" => grants.env = normalized,
+                "sys" => grants.sys = normalized,
+                "read" => grants.read = normalized,
+                "write" => grants.write = normalized,
+                "delete" => grants.delete = normalized,
+                _ => fail Error { message: "unknown permission in $label: $kind" },
+            }
+        }
+        if label == name { selected = .Some(grants) }
+    }
+    if next_key(mut parser)?.is_some() || !parser.at_end() { fail Error { message: "unexpected data in husk.json" } }
+    let .Some(result) = selected else { fail Error { message: "unknown permission set in husk.json: $name" } }
+    result
+}
+
+priv fn profile(bytes: [u8], name: str) -> Effects fails { Error } {
+    read_sets(bytes, name) catch {
+        std.json.Bad { .. } => fail Error { message: "invalid husk.json: expected permissions with arrays of paths" },
+        std.Malformed { .. } => fail Error { message: "invalid UTF-8 in husk.json" },
+        Error { message } => fail Error { message },
+    }
+}
+test "permission set selection and path normalization" {
+    let data = r#"{"permissions":{"default":{"read":["."]},"agent":{"write":["./docs/"],"delete":["tmp"]}}}"#
+    assert profile(data, "default")?.read[0] == "."
+    let agent = profile(data, "agent")?
+    assert agent.read.is_empty()
+    assert agent.write[0] == "docs"
+    assert agent.delete[0] == "tmp"
+    let missing = try profile(data, "missing")
+    assert missing.is_err()
+}
+
+test "invalid profiles fail closed" {
+    for bad in [
+        r#"{"permissions":{"agent":{"write":["../outside"]}}}"#,
+        r#"{"permissions":{"agent":{"read":true}}}"#,
+        r#"{"permissions":{"agent":{"writes":["."]}}}"#,
+        r#"{"permissions":{"agent":{"read":["/"]}}}"#,
+        r#"{"permissions":{"agent":{"write":[],"write":["."]}}}"#,
+        r#"{"permissions":{"agent":{},"agent":{"write":["."]}}}"#,
+        "broken",
+    ] {
+        let result = try profile(bad, "agent")
+        assert result.is_err()
+    }
+}

@@ -1,0 +1,71 @@
+namespace husk
+
+priv fn options(args: Vec<str>) -> Tool fails { Error } {
+    for entry in registry() {
+        if entry.spec.name == args[0] {
+            return parse_tool(args, entry.min, entry.max, entry.options)?
+        }
+    }
+    fail Error { message: "unknown primitive: ${args[0]}" }
+}
+
+priv fn run_tool(t: Tool, mut overlay: Overlay) -> str
+    needs { std.sys.Fs, std.sys.Stdio }
+    fails { Error, std.sys.IoError, std.Malformed }
+{
+    match t.name {
+        "glob" => do_glob(t, mut overlay)?,
+        "manifest" => do_manifest(t, mut overlay)?,
+        "snapshot" => do_snapshot(t, mut overlay)?,
+        "changes" => do_changes(t, mut overlay)?,
+        "edit" => do_edit(t, mut overlay)?,
+        "splice" => do_splice(t, mut overlay)?,
+        "jsonl" => do_jsonl(t, mut overlay)?,
+        "convert" => do_convert(t, mut overlay)?,
+        "capabilities" => capabilities(),
+        "pwd" => do_pwd(t, mut overlay),
+        "stat" => do_stat(t, mut overlay)?,
+        "exists" => do_exists(t, mut overlay)?,
+        "tree" => do_tree(t, mut overlay)?,
+        "find" => do_find(t, mut overlay)?,
+        "touch" => do_touch(t, mut overlay)?,
+        "du" => do_du(t, mut overlay)?,
+        "realpath" => do_realpath(t, mut overlay),
+        "basename" => do_basename(t, mut overlay),
+        "dirname" => do_dirname(t, mut overlay),
+        "head" => do_head(t, mut overlay)?,
+        "tail" => do_tail(t, mut overlay)?,
+        "read" => do_read(t, mut overlay)?,
+        "grep" => do_grep(t, mut overlay)?,
+        "wc" => do_wc(t, mut overlay)?,
+        "diff" => do_diff(t, mut overlay)?,
+        "file" => do_file(t, mut overlay)?,
+        "strings" => do_strings(t, mut overlay)?,
+        "append" => do_append(t, mut overlay)?,
+        "replace" => do_replace(t, mut overlay)?,
+        "patch" => do_patch(t, mut overlay)?,
+        "insert" => do_insert(t, mut overlay)?,
+        "truncate" => do_truncate(t, mut overlay)?,
+        "format" => do_format(t, mut overlay)?,
+        "sort" => do_sort(t, mut overlay)?,
+        "uniq" => do_uniq(t, mut overlay)?,
+        "cut" => do_cut(t, mut overlay)?,
+        "split" => do_split(t, mut overlay)?,
+        "join" => do_join(t, mut overlay)?,
+        "tr" => do_tr(t, mut overlay)?,
+        "nl" => do_nl(t, mut overlay)?,
+        "json" => do_json(t, mut overlay)?,
+        "yaml" => do_yaml(t, mut overlay)?,
+        "toml" => do_toml(t, mut overlay)?,
+        "csv" => do_csv(t, mut overlay)?,
+        "xml" => do_xml(t, mut overlay)?,
+        "hash" => do_hash(t, mut overlay)?,
+        "base64" => do_base64(t, mut overlay)?,
+        "hex" => do_hex(t, mut overlay)?,
+        "zip" => do_zip(t, mut overlay)?,
+        "unzip" => do_unzip(t, mut overlay)?,
+        "tar" => do_tar(t, mut overlay)?,
+        "gzip" => do_gzip(t, mut overlay)?,
+        _ => fail Error { message: "unsupported command: ${t.name}" },
+    }
+}

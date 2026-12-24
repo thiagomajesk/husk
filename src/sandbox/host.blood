@@ -1,0 +1,129 @@
+namespace husk
+
+// Resolve each untrusted directory component against an already open parent.
+priv fn parent_fd(root: str, path: str) -> std.os.DirFd needs { std.os.Libc } fails { std.os.Errno } {
+    let parts = path.split("/")
+    let dir = std.os.DirFd.open_dir_nofollow(root)?
+    for i in 0..(parts.len() - 1) {
+        let child = dir.open_dir_at_nofollow(parts[i]) catch {
+            std.os.Errno { code } => {
+                std.os.DirFd.close_quiet(move dir)
+                fail std.os.Errno { code }
+            },
+        }
+        std.os.DirFd.close_quiet(move dir)
+        dir = move child
+    }
+    move dir
+}
+
+priv fn leaf(path: str) -> str {
+    let names = path.split("/")
+    names[names.len() - 1].clone()
+}
+
+priv fn probe(root: str, path: str) -> Option<std.sys.Stat> needs { std.os.Libc } fails { std.os.Errno } {
+    let dir = parent_fd(root, path)?
+    defer std.os.DirFd.close_quiet(move dir)
+    let info = dir.fstatat(leaf(path), std.os.AT_SYMLINK_NOFOLLOW)?
+    let meta = std.sys.stat_meta(info)
+    if meta.kind == .File && std.sys.stat_nlink(info) != 1 { return .Some(std.sys.Stat { kind: .Other, len: meta.len, modified: meta.modified, inode: meta.inode }) }
+    .Some(meta)
+}
+
+priv fn host_stat(root: str, path: str) -> Option<std.sys.Stat> needs { std.os.Libc } fails { std.os.Errno } {
+    probe(root, path) catch {
+        std.os.Errno { code } => {
+            if code == std.os.ENOENT { return .None }
+            fail std.os.Errno { code }
+        },
+    }
+}
+
+priv fn host_list(root: str, path: str) -> Vec<std.sys.DirEntry> needs { std.os.Libc } fails { std.os.Errno } {
+    let parent = parent_fd(root, path)?
+    defer std.os.DirFd.close_quiet(move parent)
+    let dir = parent.open_dir_at_nofollow(leaf(path))?
+    defer std.os.DirFd.close_quiet(move dir)
+    dir.list_dir()?
+}
+
+priv fn host_read(root: str, path: str) -> Vec<u8> needs { std.os.Libc } fails { std.os.Errno } {
+    let parent = parent_fd(root, path)?
+    defer std.os.DirFd.close_quiet(move parent)
+    let fd = parent.open_at_bytes(leaf(path), std.os.o_nofollow() | std.os.O_NONBLOCK | std.os.O_CLOEXEC, 0)?
+    defer std.os.close_quiet(move fd)
+    let st = fd.fstat()?
+    let info = std.sys.stat_meta(st)
+    if info.kind != .File || std.sys.stat_nlink(st) != 1 { fail std.os.Errno { code: std.os.EPERM } }
+    if info.len > 8388608 { fail std.os.Errno { code: std.os.EFBIG } }
+    let bytes = std.bytes.Bytes.new()
+    bytes.resize(info.len, 0)
+    let at: u64 = 0
+    while at < info.len {
+        let n = fd.read(mut bytes.slice_mut(at, info.len))?
+        if n == 0 { break }
+        at += n
+    }
+    bytes.resize(at, 0)
+    std.bytes.Bytes.into_vec(move bytes)
+}
+
+priv enum Change { Create(str, Vec<u8>), Touch(str), Rename(str, str), Write(str, Vec<u8>), Mkdir(str), Delete(str, bool) }
+
+priv fn apply(root: str, change: Change) needs { std.os.Libc } fails { std.os.Errno } {
+    match change {
+        .Create(p, bytes) => {
+            let parent = parent_fd(root, p)?
+            defer std.os.DirFd.close_quiet(move parent)
+            let fd = parent.open_at_bytes(leaf(p), std.os.O_WRONLY | std.os.O_CREAT | std.os.O_EXCL | std.os.O_CLOEXEC, 0o600)?
+            defer std.os.close_quiet(move fd)
+            std.os.write_all(fd, bytes)?
+        },
+        .Touch(p) => {
+            let parent = parent_fd(root, p)?
+            defer std.os.DirFd.close_quiet(move parent)
+            let now = std.os.Timespec { sec: 0, nsec: std.os.UTIME_NOW }
+            std.os.utimensat(parent, leaf(p), std.os.FileTimes { access: now, modified: now }, std.os.AT_SYMLINK_NOFOLLOW)?
+        },
+        .Rename(a, b) => {
+            let src = parent_fd(root, a)?
+            defer std.os.DirFd.close_quiet(move src)
+            let dst = parent_fd(root, b)?
+            defer std.os.DirFd.close_quiet(move dst)
+            std.os.DirFd.rename_at_bytes(src, leaf(a), dst, leaf(b))?
+        },
+        .Mkdir(p) => {
+            let parent = parent_fd(root, p)?
+            defer std.os.DirFd.close_quiet(move parent)
+            parent.mkdir_at_bytes(leaf(p), 0o700)?
+        },
+        .Delete(p, directory) => {
+            let parent = parent_fd(root, p)?
+            defer std.os.DirFd.close_quiet(move parent)
+            parent.unlink_at(leaf(p), if directory { std.os.AT_REMOVEDIR } else { 0 })?
+        },
+        .Write(p, bytes) => {
+            let parent = parent_fd(root, p)?
+            defer std.os.DirFd.close_quiet(move parent)
+            let flags = std.os.O_WRONLY | std.os.O_CREAT | std.os.o_nofollow() | std.os.O_NONBLOCK | std.os.O_CLOEXEC
+            let fd = parent.open_at_bytes(leaf(p), flags, 0o600)?
+            defer std.os.close_quiet(move fd)
+            let st = fd.fstat()?
+            if std.sys.stat_meta(st).kind != .File || std.sys.stat_nlink(st) != 1 {
+                fail std.os.Errno { code: std.os.EPERM }
+            }
+            std.os.ftruncate(mut fd, 0)?
+            std.os.write_all(fd, bytes)?
+        },
+    }
+}
+
+test "descriptor reads" {
+    provide { std.os.Libc } {
+
+        assert host_read(".", "package.blood")?.len() > 0
+        assert host_list(".", ".")?.len() > 0
+        assert host_stat(".", "package.blood")?.is_some()
+    }
+}

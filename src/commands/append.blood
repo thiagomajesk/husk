@@ -1,0 +1,7 @@
+namespace husk
+
+priv fn do_append(t: Tool, mut overlay: Overlay) -> str needs { std.sys.Fs } fails { Error, std.sys.IoError, std.Malformed } {
+    let text = if std.sys.Fs.exists(t.source)? { std.sys.Fs.read_text(t.source)? } else { "" }
+    text.push(t.args[1])
+    store_text(t, text, mut overlay)?
+}

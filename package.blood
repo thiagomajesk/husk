@@ -1,0 +1,14 @@
+Package {
+    name: "husk"
+    version: "0.1.0"
+    entry: "husk.main"
+    deps: [
+        Dep { name: "csv", source: .Blood }
+        Dep { name: "toml", source: .Blood }
+        Dep { name: "xml", source: .Blood }
+        Dep { name: "yaml", source: .Blood }
+        Dep { name: "tar", source: .Blood }
+        Dep { name: "zip", source: .Blood }
+    ]
+    ffi: Ffi { symbols: ["husk_space"], common: Link { c_sources: ["src/native/space.c"] } }
+}

@@ -1,0 +1,28 @@
+namespace husk
+
+priv fn read_csv(path: str) -> Vec<Vec<str>> needs { std.sys.Fs } fails { Error, std.sys.IoError, std.Malformed } {
+    let data = std.sys.Fs.read(path)?
+    let cur = csv.Cursor.new(csv.bom_len(data), 1)
+    let rec = csv.OwnedRecord.new()
+    let rows: Vec<Vec<str>> = []
+    loop {
+        let next = try cur.next_record(data, csv.Options.rfc4180(), mut rec)
+        let .Ok(row) = next else { fail Error { message: "invalid CSV" } }
+        if row.is_none() { break }
+        let fields: Vec<str> = []
+        for i in 0..rec.len() { fields.push(std.text.from_utf8_slice(rec.field(i))?) }
+        rows.push(fields)
+    }
+    rows
+}
+
+priv fn do_csv(t: Tool, mut _overlay: Overlay) -> str needs { std.sys.Fs } fails { Error, std.sys.IoError, std.Malformed } {
+    let rows = read_csv(t.source)?
+    if t.args.len() == 2 {
+        if t.args[1] != "headers" || rows.is_empty() { fail Error { message: "expected headers and a nonempty CSV" } }
+        return "${std.json.encode(rows[0])}\n"
+    }
+    let start = std.num.min(rows.len(), t.offset)
+    let end = start + std.num.min(rows.len() - start, t.limit)
+    "${std.json.encode(rows.slice(start, end))}\n"
+}

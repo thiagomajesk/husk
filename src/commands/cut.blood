@@ -1,0 +1,12 @@
+namespace husk
+
+priv fn do_cut(t: Tool, mut _overlay: Overlay) -> str needs { std.sys.Fs } fails { Error, std.sys.IoError, std.Malformed } {
+    let field = number(option(t, "-f", "1"))?
+    if field == 0 { fail Error { message: "field numbers start at 1" } }
+    let delim = option(t, "-d", "\t")
+    let rows: Vec<str> = []
+    for line in text_lines(t)? {
+        rows.push(line.split(delim).get_cloned(field - 1) ?? "")
+    }
+    render_lines(t, rows, 0, rows.len())
+}

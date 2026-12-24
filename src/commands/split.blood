@@ -1,0 +1,16 @@
+namespace husk
+
+priv fn do_split(t: Tool, mut overlay: Overlay) -> str needs { std.sys.Fs } fails { Error, std.sys.IoError, std.Malformed } {
+    let count = number(option(t, "-l", "1000"))?
+    if count == 0 { fail Error { message: "expected positive lines per part" } }
+    let tree = begin_tree(t, mut overlay)?
+    let lines = records(std.sys.Fs.read_text(t.source)?)
+    let at: u64 = 0
+    while at < lines.len() {
+        let end = at + std.num.min(count, lines.len() - at)
+        let text = std.text.join(lines.slice(at, end), "")
+        emit_entry(mut tree, "part-${at / count + 1}", false, text, mut overlay)?
+        at = end
+    }
+    ""
+}

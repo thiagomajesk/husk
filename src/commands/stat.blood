@@ -1,0 +1,5 @@
+namespace husk
+
+priv fn do_stat(t: Tool, mut overlay: Overlay) -> str needs { std.sys.Fs } fails { std.sys.IoError } {
+    "${std.json.encode(metadata(t.source, overlay)?)}\n"
+}

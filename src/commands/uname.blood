@@ -1,0 +1,7 @@
+namespace husk
+
+priv fn platform_name() -> str {
+    let os = match std.os.target() { .MacOs => "macos", .Linux => "linux", .Windows => "windows", .Wasm => "wasm" }
+    let cpu = if std.os.host_cpu() == .Aarch64 { "arm64" } else { "x86_64" }
+    "$os $cpu"
+}

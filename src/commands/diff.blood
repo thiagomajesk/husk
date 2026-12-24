@@ -1,0 +1,31 @@
+namespace husk
+
+priv fn diff_line(mut out: str, prefix: str, line: str) {
+    out.push(prefix)
+    out.push(line)
+    if !line.ends_with("\n") { out.push("\n\\ No newline at end of file\n") }
+}
+
+priv fn do_diff(t: Tool, mut _overlay: Overlay) -> str needs { std.sys.Fs } fails { Error, std.sys.IoError, std.Malformed } {
+    let a = records(std.sys.Fs.read_text(t.source)?)
+    let b = records(std.sys.Fs.read_text(input_path(t.args[1])?)?)
+    let context = number(option(t, "--context", "3"))?
+    let common = std.num.min(a.len(), b.len())
+    let head: u64 = 0
+    while head < common && a[head] == b[head] { head += 1 }
+    if head == a.len() && head == b.len() { return "" }
+    let tail: u64 = 0
+    while tail < common - head && a[a.len() - 1 - tail] == b[b.len() - 1 - tail] { tail += 1 }
+    let lo = head - std.num.min(head, context)
+    let trim = tail - std.num.min(tail, context)
+    let left = a.len() - trim - lo
+    let right = b.len() - trim - lo
+    let old = if left == 0 { lo } else { lo + 1 }
+    let new = if right == 0 { lo } else { lo + 1 }
+    let out = "--- ${t.args[0]}\n+++ ${t.args[1]}\n@@ -$old,$left +$new,$right @@\n"
+    for i in lo..head { diff_line(mut out, " ", a[i]) }
+    for i in head..(a.len() - tail) { diff_line(mut out, "-", a[i]) }
+    for i in head..(b.len() - tail) { diff_line(mut out, "+", b[i]) }
+    for i in (b.len() - tail)..(b.len() - trim) { diff_line(mut out, " ", b[i]) }
+    out
+}

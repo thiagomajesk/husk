@@ -1,0 +1,9 @@
+namespace husk
+
+priv fn rm(path: str, mut overlay: Overlay) needs { std.sys.Fs } fails { std.sys.IoError } {
+    let directory = std.sys.Fs.stat(path)?.kind == .Dir
+    std.sys.Fs.remove(path)?
+    let name = relative(path)
+    let _ = overlay.sizes.remove(name)
+    if mounted(overlay.policy, name) { overlay.changes.push(.Delete(name, directory)) }
+}

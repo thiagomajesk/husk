@@ -1,0 +1,5 @@
+namespace husk
+
+priv fn do_dirname(t: Tool, mut _overlay: Overlay) -> str {
+    "${parent_name(relative(t.source))}\n"
+}

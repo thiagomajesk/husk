@@ -1,0 +1,6 @@
+namespace husk
+
+priv fn cp(src: str, dst: str, mut overlay: Overlay) needs { std.sys.Fs } fails { Error, std.sys.IoError } {
+    std.sys.Fs.write(dst, std.sys.Fs.read(src)?)?
+    record_write(mut overlay, dst)?
+}

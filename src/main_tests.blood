@@ -1,0 +1,81 @@
+namespace husk
+
+priv fn invoke(args: Vec<str>) -> str needs { Volume, std.sys.Env, std.sys.Clock, std.sys.Fs, std.sys.Stdio, std.os.Libc } fails { Error, std.os.Errno, std.sys.IoError, std.Malformed } {
+    run(args, .None)?
+}
+
+test "arguments are data" {
+    provide { std.sys.Host, Volume, std.os.Libc } {
+        assert invoke(["echo", "x | rm y; mkdir z", "--root", "."])? == "x | rm y; mkdir z --root .\n"
+        let script: Option<str> = try invoke(["-c", "ls"])
+        assert script.is_none()
+        let extra: Option<str> = try invoke(["ls", "|", "count"])
+        assert extra.is_none()
+    }
+}
+
+test "sandbox resets every call" {
+    provide { std.sys.Host, Volume, std.os.Libc } {
+        assert invoke(["mkdir", "docs"])?.contains("\"storage\":\"memory\"")
+        assert invoke(["ls"])? == "[]\n"
+        let blocked: Option<str> = try invoke(["cat", "package.blood"])
+        assert blocked.is_none()
+    }
+}
+
+test "check validates without filesystem access" {
+    provide { std.sys.Host, Volume, std.os.Libc } {
+        assert invoke(["--check", "--root", "missing", "cat", "input"])? == ""
+        let denied: Option<str> = try invoke(["--check", "--allow-read=src", "mkdir", "src/sub"])
+        assert denied.is_none()
+        let lost: Option<str> = try invoke(["--check", "--allow-read=a", "--allow-delete=a", "mv", "a", "tmp"])
+        assert lost.is_none()
+        assert invoke(["--explain", "cp", "a", "b"])?.contains("\"read\":[\"a\"],\"write\":[\"b\"]")
+    }
+}
+
+test "invalid paths and missing operands" {
+    for p in ["../a", "./../a", "/a", "a//b", "C:\\a", ".", ""] {
+        let invalid = try command(["rm", p.clone()])
+        assert invalid.is_err()
+    }
+    let missing = try command(["cp", "x"])
+    assert missing.is_err()
+}
+
+test "import and export" {
+    provide { std.sys.Host, Volume, std.os.Libc } {
+        provide { std.sys.MemFs } {
+            std.sys.Fs.make_dir_all("/host")?
+            std.sys.write_text("/host/in", "hello")?
+            assert invoke(["--in", "a", "/host/in", "cat", "a"])? == "hello"
+            assert invoke(["--dry-run", "--out", "x", "/host/out", "write", "x", "hey"])?.contains("\"bytes\":3")
+            assert !std.sys.Fs.exists("/host/out")?
+            assert invoke(["--in", "a", "/host/in", "--out", "b", "/host/out", "cp", "a", "b"])?.contains("memory")
+            assert std.sys.Fs.read_text("/host/out")? == "hello"
+        }
+    }
+}
+
+test "encoding and archive outputs preserve inputs" {
+    for name in ["gzip", "base64", "hex"] {
+        let invalid = try command([name.clone(), "input", "--output", "input"])
+        assert invalid.is_err()
+    }
+    let overwrite = try command(["zip", "input", "input"])
+    assert overwrite.is_err()
+}
+
+test "recursive glob matches zero or several directories" {
+    let pattern: Vec<str> = ["src", "**", "?.blood"]
+    assert matches_path(pattern, "src/a.blood")
+    assert matches_path(pattern, "src/lib/io/é.blood")
+    assert !matches_path(pattern, "src/io.blood")
+}
+
+test "pipe inputs request no host access" {
+    let cases: Vec<Vec<str>> = [["sort", "-"], ["grep", "x", "-"], ["convert", "-", "--from", "csv", "--to", "json"]]
+    for args in cases {
+        assert infer(command(args)?).read.is_empty()
+    }
+}

@@ -1,0 +1,36 @@
+namespace husk
+
+@derive(std.Json)
+priv struct Hit { path: str, line: Option<u64>, text: str, before: Vec<str>, after: Vec<str> }
+
+priv fn do_grep(t: Tool, mut overlay: Overlay) -> str needs { std.sys.Fs } fails { Error, std.sys.IoError } {
+    let ignore = t.flags.contains("--ignore-case")
+    let needle = folded(t.args[0], ignore)
+    let radius = number(option(t, "--context", "0"))?
+    let hits: Vec<Hit> = []
+    let index: u64 = 0
+    let bytes: u64 = 0
+    for item in walk(t, overlay)? {
+        if item.kind != "file" { continue }
+        let content = std.sys.Fs.read_text(if t.source == "/stdin" { "/stdin" } else { "/work/${item.name}" }) catch {
+            std.Malformed { .. } => continue,
+            std.sys.IoError { path, kind } => fail std.sys.IoError { path, kind },
+        }
+        if content.contains("\0") { continue }
+        let lines = content.lines()
+        for i in 0..lines.len() {
+            if hits.len() == t.limit { break }
+            if folded(lines[i], ignore).contains(needle) {
+                if page(t, index) {
+                    let first = i - std.num.min(radius, i)
+                    let end = std.num.min(i + radius + 1, lines.len())
+                    for j in first..end { bytes += lines[j].len() + 1 }
+                    if bytes > 16777216 || hits.len() >= 50000 { fail Error { message: "too many matches, use --limit" } }
+                    hits.push(Hit { path: item.name.clone(), line: if t.flags.contains("--line-numbers") { .Some(i + 1) } else { .None }, text: lines[i].clone(), before: lines.slice(first, i), after: lines.slice(i + 1, end) })
+                }
+                index += 1
+            }
+        }
+    }
+    "${std.json.encode(hits)}\n"
+}

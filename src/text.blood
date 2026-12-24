@@ -1,0 +1,50 @@
+namespace husk
+
+priv fn text_lines(t: Tool) -> Vec<str> needs { std.sys.Fs } fails { std.sys.IoError, std.Malformed } {
+    std.sys.Fs.read_text(t.source)?.lines()
+}
+
+priv fn render_lines(t: Tool, lines: Vec<str>, first: u64, end: u64) -> str {
+    let out = ""
+    let numbered = t.name == "nl" || t.flags.contains("--line-numbers")
+    for i in first..end {
+        if page(t, i - first) {
+            if numbered { out.push("${i + 1}\t") }
+            out.push(lines[i])
+            out.push("\n")
+        }
+    }
+    out
+}
+
+priv fn folded(value: str, insensitive: bool) -> str {
+    if insensitive { std.text.ascii_lower_str(value) } else { value.clone() }
+}
+
+priv fn store_text(t: Tool, text: str, mut overlay: Overlay) -> str needs { std.sys.Fs } fails { std.sys.IoError, Error } {
+    if text.len() > 8388608 { fail Error { message: "result exceeds 8 MiB" } }
+    std.sys.write_text(t.destination, text)?
+    record_write(mut overlay, t.destination)?
+    ""
+}
+
+// Split on LF while preserving the original terminators for edits and patches.
+priv fn records(s: str) -> Vec<str> {
+    let rows: Vec<str> = []
+    let start: u64 = 0
+    for i in 0..s.len() {
+        if s.byte(i) == '\n' {
+            rows.push(s[start..i + 1].clone())
+            start = i + 1
+        }
+    }
+    if start < s.len() { rows.push(s[start..].clone()) }
+    rows
+}
+
+priv fn save_bytes(t: Tool, data: [u8], mut overlay: Overlay) -> str needs { std.sys.Fs } fails { Error, std.sys.IoError } {
+    if data.len > 8388608 { fail Error { message: "result exceeds 8 MiB" } }
+    std.sys.Fs.write(t.destination, data.to_vec())?
+    record_write(mut overlay, t.destination)?
+    ""
+}

@@ -1,0 +1,9 @@
+namespace husk
+
+priv fn duration(s: str) -> std.time.Duration fails { Error } {
+    let ms = s.ends_with("ms")
+    if !s.ends_with("s") { fail Error { message: "use a duration like 2s or 250ms" } }
+    let n = number(s[0..(s.len() - (if ms { 2 } else { 1 }))])?
+    if n > (if ms { 86400000 } else { 86400 }) { fail Error { message: "maximum sleep is one day" } }
+    if ms { std.time.millis(n.to_i64()) } else { std.time.seconds(n.to_i64()) }
+}

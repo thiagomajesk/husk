@@ -1,0 +1,65 @@
+namespace husk
+
+priv struct Error { message: str }
+
+priv enum Primitive {
+    ToolCmd(Tool),
+    ListDir(str), Cat(str), MakeDir(str), Remove(str),
+    Copy(str, str), Move(str, str), Write(str, Option<str>), Echo(str),
+}
+
+priv fn command(args: Vec<str>) -> Primitive fails { Error } {
+    if args.is_empty() { fail Error { message: "expected a primitive, see --help" } }
+    let name = args[0]
+    let n = args.len() - 1
+    match name {
+        "echo" => return .Echo(std.text.join(args.slice(1, args.len()), " ")),
+        "ls" => {
+            if n == 0 || (n == 1 && args[1] == ".") { return .ListDir("/work") }
+            if n == 1 { return .ListDir(local(args[1])?) }
+        },
+        "cat" => { if n == 1 { return .Cat(input_path(args[1])?) } },
+        "mkdir" => { if n == 1 { return .MakeDir(local(args[1])?) } },
+        "rm" => { if n == 1 { return .Remove(local(args[1])?) } },
+        "write" => { if n == 1 || n == 2 { return .Write(local(args[1])?, args.get_cloned(2)) } },
+        "cp" | "mv" => {
+            if n == 2 {
+                let a = local(args[1])?
+                let b = local(args[2])?
+                if a == b { fail Error { message: "source and destination must differ" } }
+                if name == "mv" { return .Move(a, b) }
+                return .Copy(a, b)
+            }
+        },
+        _ => return .ToolCmd(plan_tool(args)?),
+    }
+    fail Error { message: "invalid arguments for $name, see --help" }
+}
+
+priv fn infer(op: Primitive) -> Effects {
+    match op {
+        .Cat(p) if p == "/stdin" => Effects {},
+        .Cat(p) | .ListDir(p) => Effects { read: [relative(p)] },
+        .MakeDir(p) | .Write(p, _) => Effects { write: [relative(p)] },
+        .Remove(p) => Effects { delete: [relative(p)] },
+        .Copy(a, b) => Effects { read: [relative(a)], write: [relative(b)] },
+        .Move(a, b) => Effects { read: [relative(a)], write: [relative(b)], delete: [relative(a)] },
+        .ToolCmd(t) => t.effects.clone(),
+        .Echo(_) => Effects {},
+    }
+}
+
+priv fn execute(op: Primitive, mut overlay: Overlay) -> str needs { std.sys.Fs, std.sys.Stdio } fails { Error, std.sys.IoError, std.Malformed } {
+    match op {
+        .ToolCmd(t) => return run_tool(t, mut overlay)?,
+        .Echo(text) => return echo(text),
+        .ListDir(path) => return ls(path, overlay)?,
+        .Cat(path) => return cat(path)?,
+        .MakeDir(path) => mkdir(path, mut overlay)?,
+        .Remove(path) => rm(path, mut overlay)?,
+        .Copy(src, dst) => cp(src, dst, mut overlay)?,
+        .Move(src, dst) => mv(src, dst, mut overlay)?,
+        .Write(path, text) => write(path, text, mut overlay)?,
+    }
+    ""
+}

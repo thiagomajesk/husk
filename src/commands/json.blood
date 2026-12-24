@@ -1,0 +1,27 @@
+namespace husk
+
+priv fn select_json(t: Tool, encoded: str) -> str fails { Error } {
+    if t.args.len() == 1 { return "$encoded\n" }
+    if t.args.len() == 2 && t.args[1] == "validate" { return "true\n" }
+    let parsed: Option<std.json.Value> = try std.json.Value.parse(encoded)
+    let .Some(value) = parsed else { fail Error { message: "invalid document" } }
+    let current = value.clone()
+    for part in t.args[2].split(".") {
+        current = child_value(current, part)?
+    }
+    "${std.json.encode(current)}\n"
+}
+
+priv fn child_value(value: std.json.Value, part: str) -> std.json.Value fails { Error } {
+    if value.get_view(part) is .Some(field) { return field.to_owned() }
+    let index = number(part) catch { Error { .. } => fail Error { message: "missing key: $part" } }
+    if value.at_view(index) is .Some(v) { return v.to_owned() }
+    fail Error { message: "missing index: $part" }
+}
+
+priv fn do_json(t: Tool, mut _overlay: Overlay) -> str needs { std.sys.Fs } fails { Error, std.sys.IoError, std.Malformed } {
+    let input = std.sys.Fs.read_text(t.source)?
+    let value: Option<std.json.Value> = try std.json.Value.parse(input)
+    let .Some(doc) = value else { fail Error { message: "invalid JSON" } }
+    select_json(t, std.json.encode(doc))?
+}

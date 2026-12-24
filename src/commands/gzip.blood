@@ -1,0 +1,11 @@
+namespace husk
+
+priv fn do_gzip(t: Tool, mut overlay: Overlay) -> str needs { std.sys.Fs } fails { Error, std.sys.IoError } {
+    let bytes = std.sys.Fs.read(t.source)?
+    if t.flags.contains("--decode") {
+        let decoded: Option<Vec<u8>> = try std.compress.gzip.decompress(bytes, 8388608)
+        let .Some(data) = decoded else { fail Error { message: "invalid or oversized gzip stream" } }
+        return save_bytes(t, data, mut overlay)?
+    }
+    save_bytes(t, std.compress.gzip.compress(bytes), mut overlay)?
+}

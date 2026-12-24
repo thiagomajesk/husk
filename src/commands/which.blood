@@ -1,0 +1,6 @@
+namespace husk
+
+priv fn which(program: str) -> str needs { std.sys.Env, std.sys.Fs } fails { Error } {
+    let .Some(path) = std.sys.which(program, .BinaryOnly) else { fail Error { message: "executable not found: $program" } }
+    path
+}

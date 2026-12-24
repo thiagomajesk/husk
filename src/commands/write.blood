@@ -1,0 +1,15 @@
+namespace husk
+
+priv fn write_input(text: Option<str>) -> Vec<u8> needs { std.sys.Stdio } fails { Error, std.sys.IoError } {
+    if text is .Some(value) { return std.bytes.of_str(value) }
+    let buf = std.bytes.Bytes.new()
+    while std.sys.Stdio.read_in(mut buf)? > 0 {
+        if buf.len() > 8388608 { fail Error { message: "stdin exceeds 8 MiB" } }
+    }
+    std.bytes.Bytes.into_vec(move buf)
+}
+
+priv fn write(path: str, text: Option<str>, mut overlay: Overlay) needs { std.sys.Fs, std.sys.Stdio } fails { Error, std.sys.IoError } {
+    std.sys.Fs.write(path, write_input(text)?)?
+    record_write(mut overlay, path)?
+}
